@@ -34,6 +34,9 @@ import {
   readLabParams,
 } from '../src/ui/params.js';
 import {
+  CELLS_PER_WAVE_MAX,
+  CELLS_PER_WAVE_MIN,
+  GPR_MATERIALS,
   addProbe,
   cellFromOffset,
   createScene,
@@ -589,7 +592,7 @@ test('plain labels, tooltips, and the flagged readout fixes', () => {
   for (const label of buttons) assert.ok(words(label).length <= 4, label);
 
   const field = read('src/ui/field-panel.js');
-  assert.match(field, /cells per wavelength must be 8–64/);
+  assert.match(field, /cells per wavelength must be \$\{CELLS_PER_WAVE_MIN\}–\$\{CELLS_PER_WAVE_MAX\}/);
   assert.match(field, /recording pulse response/);
   assert.doesNotMatch(field, /frequency stays between 8 and 64/);
   assert.equal(formatDt(2.335e-9), '2.335 ns');
@@ -876,6 +879,69 @@ function installFieldDom() {
     },
   };
 }
+
+test('every GPR preset can reach 10 cells per wavelength', () => {
+  for (const preset of GPR_MATERIALS) {
+    const needed = Math.ceil(10 * Math.sqrt(preset.epsR) - 1e-9);
+    assert.ok(needed >= CELLS_PER_WAVE_MIN && needed <= CELLS_PER_WAVE_MAX, `${preset.id} needs ${needed}`);
+    const text = mediaAdvisory({
+      dx: 1,
+      cellsPerLambda: needed,
+      materials: [{ epsR: preset.epsR, sigma: 0, pec: false, label: preset.label }],
+    });
+    assert.doesNotMatch(text, /cells per wavelength/, `${preset.id} still coarse at ${needed}: ${text}`);
+  }
+  const water = GPR_MATERIALS.find((item) => item.epsR === 80);
+  const stuck = mediaAdvisory({
+    dx: 1,
+    cellsPerLambda: 64,
+    materials: [{ epsR: water.epsR, sigma: 0, pec: false, label: water.label }],
+  });
+  assert.match(stuck, /cells per wavelength/);
+  const edge = mediaAdvisory({
+    dx: 1,
+    cellsPerLambda: 9.995000000000001,
+    materials: [{ epsR: 1, sigma: 0, pec: false, label: 'edge' }],
+  });
+  assert.match(edge, /only 9\.995 cells/);
+  assert.doesNotMatch(edge, /only 10/);
+});
+
+test('a drawn block uses the clamped slow-down and loss', async () => {
+  const dom = installFieldDom();
+  try {
+    const dielectric = document.createElement('button');
+    dielectric.dataset.tool = 'dielectric';
+    const metal = document.createElement('button');
+    metal.dataset.tool = 'metal';
+    document.querySelectorAll = (selector) => (selector === '[data-tool]' ? [metal, dielectric] : []);
+    mountField(document, createBus(), { nx: 32, ny: 24, pml: 4 });
+    for (const fn of dielectric.listeners.click ?? []) fn();
+    const canvas = document.getElementById('field-canvas');
+    const down = {
+      button: 0,
+      pointerId: 1,
+      clientX: 20,
+      clientY: 20,
+      preventDefault() {},
+    };
+    await canvas.listeners.pointerdown[0](down);
+    document.getElementById('eps-r').value = '100';
+    document.getElementById('sigma').value = '1000000000';
+    await canvas.listeners.pointerup[0]();
+    const readout = () => document.getElementById('field-readout').children.map((node) => node.textContent).join(' ');
+    assert.match(readout(), /slow-down 80, loss 100000000 S\/m/);
+    assert.doesNotMatch(readout(), /slow-down 100/);
+    await canvas.listeners.pointerdown[0](down);
+    document.getElementById('eps-r').value = '';
+    await canvas.listeners.pointerup[0]();
+    assert.match(readout(), /enter a slow-down factor before drawing/);
+    assert.equal(document.getElementById('eps-r').value, '80');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    dom.restore();
+  }
+});
 
 test('an unknown cell size is rejected', async () => {
   const dom = installFieldDom();

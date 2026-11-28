@@ -874,6 +874,22 @@ export async function createWebGPUStepper(grid) {
     kick,
     idle,
     syncMaterials,
+    async readPml() {
+      await idle();
+      const bytes = pmlMirror.byteLength;
+      const staging = device.createBuffer({
+        size: Math.max(16, bytes + ((16 - (bytes % 16)) % 16)),
+        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+      });
+      const encoder = device.createCommandEncoder();
+      encoder.copyBufferToBuffer(buffers[7], 0, staging, 0, bytes);
+      device.queue.submit([encoder.finish()]);
+      await staging.mapAsync(GPUMapMode.READ);
+      const out = new Float32Array(staging.getMappedRange().slice(0, bytes));
+      staging.unmap();
+      staging.destroy();
+      return out;
+    },
     createView,
     readField: () => idle().then(() => readFieldBuffer()),
     readProbes: () => probes.map((p) => ({ i: p.i, j: p.j, samples: p.samples })),

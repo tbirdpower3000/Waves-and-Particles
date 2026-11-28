@@ -393,6 +393,30 @@ test('T1–T3 and T6 on WASM grids the 2048 cap allows', async () => {
   }
 });
 
+test('mixed-edge PML matches between JS and WASM', async () => {
+  const js = await import('../src/fdtd.js');
+  const wasm = await loadWasmFDTD();
+  const build = (api) => {
+    const g = api.createGrid({ nx: 72, ny: 48, dx: 1, dy: 1, mode: 'tmz', pml: 8 });
+    api.setMaterial(g, { x0: 0, y0: 24, x1: 71, y1: 47, epsR: 25, sigma: 0 });
+    const f0 = C0 / 16;
+    api.addSource(g, { i: 28, j: 12, kind: 'gaussian', f0, t0: 1.5 / f0, spread: 0.6 / f0, amp: 1 });
+    api.addProbe(g, { i: 16, j: 12 });
+    api.addProbe(g, { i: 16, j: 36 });
+    return g;
+  };
+  const a = build(js);
+  const b = build(wasm);
+  js.step(a, 160);
+  wasm.step(b, 160);
+  const field = relL2(a.field, b.field64());
+  const air = relL2(a.probes[0].samples, b.probes[0].samples);
+  const ground = relL2(a.probes[1].samples, b.probes[1].samples);
+  log(`mixed-edge JS/WASM relL2=${field.toExponential(3)} air=${air.toExponential(3)} ground=${ground.toExponential(3)}`);
+  assert.ok(field < 1e-6, `field relL2 ${field}`);
+  assert.ok(air < 1e-6 && ground < 1e-6, `probe air ${air} ground ${ground}`);
+});
+
 test('simple-wave dry sand matches JS on the WASM backend', async () => {
   const js = await import('../src/fdtd.js');
   const wasm = await loadWasmFDTD();

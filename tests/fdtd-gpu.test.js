@@ -137,6 +137,16 @@ try {
   setMaterial(lossless, { x0: 18, y0: 6, x1: 36, y1: 26, epsR: 4, sigma: 0 });
   step(lossless, 500);
   const lossContrast = metrics(lossless.field, cpuLoss.field).relL2;
+  const pmlCpu = createGrid({ nx: 36, ny: 24, dx: 1, dy: 1, mode: "tmz", pml: 6 });
+  const pmlLive = createGrid({ nx: 36, ny: 24, dx: 1, dy: 1, mode: "tmz", pml: 6 });
+  const vacuumA = pmlCpu.aEx[0];
+  const pmlStep = await createGpuStepper(pmlLive, { backend });
+  setMaterial(pmlCpu, { x0: 0, y0: 0, x1: 35, y1: 23, epsR: 25 });
+  setMaterial(pmlLive, { x0: 0, y0: 0, x1: 35, y1: 23, epsR: 25 });
+  await pmlStep.step(1);
+  const uploadedPml = await pmlStep.readPml();
+  pmlStep.destroy();
+  const pmlCheck = { uploaded: uploadedPml[0], cpu: pmlCpu.aEx[0], vacuum: vacuumA };
   window.__RESULT = {
     absent: false,
     software,
@@ -147,6 +157,7 @@ try {
     fallbackReason: gpu.fallbackReason || "",
     rows,
     lossy: { n: 500, relL2: lossMetrics.relL2, maxOverPeak: lossMetrics.maxOverPeak, contrast: lossContrast },
+    pml: pmlCheck,
     probeSamples: gpuProbe.length,
     probeRel: Math.sqrt(pnum / Math.max(pden, 1e-300)),
     perf,
@@ -513,8 +524,14 @@ test("A7 GPU vs CPU rel L2 < 1e-3 after 500 steps", async (t) => {
   assert.ok(result.probeRel < 1e-3, `probe rel L2 ${result.probeRel}`);
   assert.ok(result.lossy && Number.isFinite(result.lossy.relL2), "missing lossy slab");
   assert.ok(result.lossy.contrast > 0.05, `lossy contrast ${result.lossy.contrast}`);
+  assert.ok(result.pml, "missing PML re-upload sample");
+  assert.ok(Math.abs(result.pml.uploaded - result.pml.cpu) <= 1e-4, `PML uploaded ${result.pml.uploaded} vs cpu ${result.pml.cpu}`);
+  assert.ok(Math.abs(result.pml.uploaded - result.pml.vacuum) > 1e-3, "PML upload stayed at the vacuum profile");
   console.log(
     `A7 lossy-slab ${result.backend} ${kindLabel} relL2(500)=${result.lossy.relL2.toExponential(3)} max|d|/peak=${result.lossy.maxOverPeak.toExponential(3)} contrast=${result.lossy.contrast.toExponential(3)}`,
+  );
+  console.log(
+    `PML re-upload ${result.backend} uploaded=${result.pml.uploaded.toExponential(6)} cpu=${result.pml.cpu.toExponential(6)} vacuum=${result.pml.vacuum.toExponential(6)}`,
   );
   if (!result.hardware && !(result.lossy.relL2 < 1e-3)) {
     console.log(`A7 lossy-slab UNKNOWN: software renderer relL2=${result.lossy.relL2}`);
@@ -567,8 +584,14 @@ test("A7 forced WebGL2 on SwiftShader is software UNKNOWN", async (t) => {
   assert.ok(result.probeRel < 1e-3, `probe rel L2 ${result.probeRel}`);
   assert.ok(result.lossy && Number.isFinite(result.lossy.relL2), "missing lossy slab");
   assert.ok(result.lossy.contrast > 0.05, `lossy contrast ${result.lossy.contrast}`);
+  assert.ok(result.pml, "missing PML re-upload sample");
+  assert.ok(Math.abs(result.pml.uploaded - result.pml.cpu) <= 1e-4, `PML uploaded ${result.pml.uploaded} vs cpu ${result.pml.cpu}`);
+  assert.ok(Math.abs(result.pml.uploaded - result.pml.vacuum) > 1e-3, "PML upload stayed at the vacuum profile");
   console.log(
     `A7 lossy-slab webgl2 relL2(500)=${result.lossy.relL2.toExponential(3)} max|d|/peak=${result.lossy.maxOverPeak.toExponential(3)} contrast=${result.lossy.contrast.toExponential(3)}`,
+  );
+  console.log(
+    `PML re-upload webgl2 uploaded=${result.pml.uploaded.toExponential(6)} cpu=${result.pml.cpu.toExponential(6)} vacuum=${result.pml.vacuum.toExponential(6)}`,
   );
   if (result.hardware !== true && !(result.lossy.relL2 < 1e-3)) {
     console.log(`A7 lossy-slab UNKNOWN: software renderer relL2=${result.lossy.relL2}`);

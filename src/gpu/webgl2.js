@@ -698,6 +698,18 @@ export function createWebGL2Stepper(grid) {
     kick,
     idle,
     syncMaterials,
+    readPml() {
+      const profile = pmlProfiles[0];
+      const fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, profile.tex, 0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      const out = new Float32Array(profile.cpu.length);
+      gl.readPixels(0, 0, profile.cpu.length, 1, gl.RED, gl.FLOAT, out);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fb);
+      return out;
+    },
     createView,
     readField,
     readProbes: () => probes.map((p) => ({ i: p.i, j: p.j, samples: p.samples })),

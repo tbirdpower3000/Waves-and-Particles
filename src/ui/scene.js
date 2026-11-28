@@ -2,6 +2,10 @@ import { gpuBufferGate } from './params.js';
 
 export const PROBE_CAP = 4;
 export const PROBE_COLORS = ['#2ee6c7', '#ffb020', '#8b7cff', '#ff5d6c'];
+// 96 vacuum cells is enough for εr = 80 to reach 10 cells per in-medium wavelength
+// (10 × √80 ≈ 89.4). The old cap of 64 left water stuck at about 7.2.
+export const CELLS_PER_WAVE_MIN = 8;
+export const CELLS_PER_WAVE_MAX = 96;
 
 // Same SI constants as src/fdtd.js. The warning uses them only to turn a
 // drawn conductivity into a skin depth in cells.
@@ -100,7 +104,9 @@ export function mediaAdvisory(scene) {
   const nIn = perVac / Math.sqrt(densest.epsR);
   if (nIn < 10) {
     const name = densest.label || 'the slowest material';
-    const shown = nIn >= 9.95 ? nIn.toFixed(2) : nIn.toFixed(1);
+    let digits = 1;
+    while (digits < 6 && Number(nIn.toFixed(digits)) >= 10) digits += 1;
+    const shown = nIn.toFixed(digits);
     parts.push(
       `Coarse grid: ${name} is only ${shown} cells per wavelength. Use 10 or more so the wave keeps its shape.`,
     );

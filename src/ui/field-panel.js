@@ -3,6 +3,8 @@ import { panelDetail } from './load-contract.js';
 import { gpuBufferGate } from './params.js';
 import {
   CELL_SIZES,
+  CELLS_PER_WAVE_MAX,
+  CELLS_PER_WAVE_MIN,
   GPR_MATERIALS,
   cellSizeById,
   PROBE_COLORS,
@@ -591,6 +593,15 @@ export function mountField(doc, bus, params = {}) {
     const rect = rectFromCells(drag.a, drag.b);
     const toolName = drag.tool;
     drag = null;
+    if (toolName !== 'metal') {
+      const epsText = String(epsInput.value).trim();
+      if (epsText === '' || !Number.isFinite(Number(epsText))) {
+        epsInput.value = String(scene.epsR);
+        message = 'enter a slow-down factor before drawing';
+        draw();
+        return;
+      }
+    }
     const drawnMat = materialFromRect(
       rect,
       toolName,
@@ -692,9 +703,9 @@ export function mountField(doc, bus, params = {}) {
   });
   must('freq').addEventListener('change', () => {
     const n = Number(must('freq').value);
-    if (!Number.isInteger(n) || n < 8 || n > 64) {
+    if (!Number.isInteger(n) || n < CELLS_PER_WAVE_MIN || n > CELLS_PER_WAVE_MAX) {
       must('freq').value = String(scene.cellsPerLambda);
-      message = 'cells per wavelength must be 8–64';
+      message = `cells per wavelength must be ${CELLS_PER_WAVE_MIN}–${CELLS_PER_WAVE_MAX}`;
       updateReadout();
       return;
     }
