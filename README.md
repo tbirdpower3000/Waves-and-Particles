@@ -10,17 +10,17 @@ A browser GPU lab for 2D FDTD EM/RF and scalar waves, channel impulse responses,
 
 **What you can use it for**
 
-- **Learn physics:** watch electromagnetic waves reflect, refract, interfere and diffract, and see quantum wave packets tunnel and split in a double slit.
-- **Explore the ground:** model how ground-penetrating radar sees soil layers, water tables, buried pipes and archaeological sites.
-- **Study materials:** compare how waves slow, bend and fade in sand, rock, water and metal.
-- **Design for quieter spaces:** test sound barriers and noise cancellation for rooms and data centers.
+- **Learn physics:** watch electromagnetic waves reflect, refract, interfere and diffract. *(Planned: quantum wave packets tunneling and splitting in a double slit.)*
+- **Explore the ground (planned):** model how ground-penetrating radar sees soil layers, water tables, buried pipes and archaeological sites.
+- **Study materials:** compare how waves slow and bend in materials with different permittivity. *(Planned: loss, conductors and sand/rock/water presets.)*
+- **Design for quieter spaces (planned):** test sound barriers and noise cancellation for rooms and data centers.
 - **Learn wireless basics:** see why signals fade, reflect and lose data, and how link quality is measured.
 - **Check numerical methods:** compare simulation results against textbook formulas, with the error shown.
 
 **Limitations**
 
 - **2D only:** fields are simulated on a flat grid, so real 3D spreading and geometry are approximated.
-- **Grid resolution:** accuracy drops below about 10 cells per wavelength in the densest material; the app warns when that happens.
+- **Grid resolution:** accuracy drops below about 10 cells per wavelength in the densest material.
 - **Edge absorbers:** reflection numbers are measured for waves hitting the edges head-on; angled hits are not yet characterized.
 - **GPU results:** GPU paths are tested on a software renderer in CI; real-GPU accuracy and speed are not yet verified.
 - **Teaching tool:** results are for learning and exploration, not certified engineering or safety decisions.
