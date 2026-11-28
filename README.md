@@ -6,6 +6,19 @@
 
 A browser GPU lab for 2D FDTD EM/RF and scalar waves, channel impulse responses, and an RF signal chain (BPSK/QPSK/chirp, AWGN, BER, spectrum).
 
+## What it's for
+
+Waves-and-Particles is a teaching and research sandbox for peaceful science. You can use it to:
+
+- **Learn physics:** watch electromagnetic waves reflect, refract, interfere and diffract, and see quantum wave packets tunnel and split in a double slit.
+- **Explore the ground:** model how ground-penetrating radar sees soil layers, water tables, buried pipes and archaeological sites, without digging.
+- **Study materials:** compare how waves slow, bend and fade in sand, rock, water and metal.
+- **Design for quieter spaces:** test sound barriers and noise cancellation for rooms and data centers.
+- **Learn wireless basics:** see why signals fade, reflect and lose data, and how engineers measure link quality.
+- **Check numerical methods:** compare simulation results against textbook formulas, with the error shown.
+
+It's built for classrooms, students and curious builders. It isn't a design tool for targeting or weapons systems.
+
 Open `index.html` over HTTP. Paths are relative to the repo root, which is how GitHub Pages serves this folder. WebGPU is needed for the GPU path, with a CPU fallback.
 
 ```
