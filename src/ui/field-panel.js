@@ -2,11 +2,15 @@ import { drawField } from './draw.js';
 import { panelDetail } from './load-contract.js';
 import { gpuBufferGate } from './params.js';
 import {
+  CELL_SIZES,
+  GPR_MATERIALS,
   PROBE_COLORS,
   addProbe,
   cellFromOffset,
   createScene,
+  formatCellSize,
   materialFromRect,
+  mediaAdvisory,
   rebuildGrid,
   rectFromCells,
 } from './scene.js';
@@ -16,6 +20,16 @@ function must(id) {
   const el = document.getElementById(id);
   if (!el) throw new Error(`missing #${id}`);
   return el;
+}
+
+function fillChoices(select, choices) {
+  select.replaceChildren();
+  for (const choice of choices) {
+    const option = document.createElement('option');
+    option.value = choice.value;
+    option.textContent = choice.label;
+    select.append(option);
+  }
 }
 
 export function softwareRendererName(text, { fallback = false } = {}) {
@@ -43,8 +57,20 @@ export function mountField(doc, bus, params = {}) {
   const stateEl = must('field-state');
   const readout = must('field-readout');
   const epsInput = must('eps-r');
+  const sigmaInput = must('sigma');
+  const materialPreset = must('material-preset');
+  const cellSize = must('cell-size');
+  const mediaWarning = must('media-warning');
   const scene = createScene(params);
   epsInput.value = String(scene.epsR);
+  sigmaInput.value = String(scene.sigma);
+  fillChoices(materialPreset, [{ value: 'custom', label: 'Custom values' }, ...GPR_MATERIALS.map((item) => ({
+    value: item.id,
+    label: item.label,
+  }))]);
+  fillChoices(cellSize, CELL_SIZES.map((item) => ({ value: item.id, label: item.label })));
+  materialPreset.value = 'custom';
+  cellSize.value = '1';
 
   let contract = null;
   let grid = null;
@@ -124,7 +150,7 @@ export function mountField(doc, bus, params = {}) {
     const modeName = scene.mode === 'scalar' ? 'Simple wave mode' : 'Electromagnetic mode';
     const parts = [
       ['Last action', message, 'The most recent event, such as running, paused, grid rebuilt or an input error.'],
-      ['Grid size', `${scene.nx}x${scene.ny} cells`, 'Number of cells across × down. Each cell is 1 m, so the default grid is 512 m square.'],
+      ['Grid size', `${scene.nx}x${scene.ny} cells, ${formatCellSize(scene.dx)} each`, 'Number of cells across and down, and the width of one cell. Changing the cell size keeps the stability ratio the same.'],
       ['Current mode', modeName, 'Which wave model is active. See Electromagnetic mode and Simple wave mode.'],
       ['Time per step', `dt ${formatDt(grid?.dt)}`, "Simulated time per step, set just under the 2D stability limit. It's about 2.3 nanoseconds here."],
       ['Steps so far', String(steps), 'How many time steps have been simulated since the last reset.'],
@@ -142,6 +168,8 @@ export function mountField(doc, bus, params = {}) {
       span.title = tip;
       readout.append(span);
     });
+    const advice = mediaAdvisory(scene);
+    mediaWarning.textContent = advice;
   }
 
   function draw() {
@@ -500,9 +528,13 @@ export function mountField(doc, bus, params = {}) {
     } else if (name === 'slab') {
       const x0 = Math.floor(scene.nx * 0.55);
       const x1 = Math.min(scene.nx - scene.pml - 3, Math.floor(scene.nx * 0.72));
-      scene.materials.push(materialFromRect({ x0, y0, x1, y1 }, 'dielectric', 4));
+      scene.materials.push(materialFromRect({ x0, y0, x1, y1 }, 'dielectric', 4, 0, 'glass-like slab'));
       scene.epsR = 4;
+      scene.sigma = 0;
+      scene.materialLabel = '';
       epsInput.value = '4';
+      sigmaInput.value = '0';
+      materialPreset.value = 'custom';
       message = 'eps_r=4 slab';
     } else {
       message = 'free space';
@@ -559,8 +591,18 @@ export function mountField(doc, bus, params = {}) {
     const toolName = drag.tool;
     drag = null;
     scene.epsR = Number(epsInput.value);
-    scene.materials.push(materialFromRect(rect, toolName, scene.epsR));
-    await commitGeometry(toolName === 'metal' ? 'metal wall' : `dielectric eps_r ${scene.epsR}`);
+    scene.sigma = Number(sigmaInput.value);
+    scene.materials.push(materialFromRect(
+      rect,
+      toolName,
+      scene.epsR,
+      toolName === 'metal' ? 0 : scene.sigma,
+      toolName === 'metal' ? 'metal' : scene.materialLabel,
+    ));
+    const drawn = toolName === 'metal'
+      ? 'metal wall'
+      : `insulator slow-down ${scene.epsR}, loss ${scene.sigma} S/m`;
+    await commitGeometry(drawn);
   });
 
   canvas.addEventListener('pointercancel', () => {
@@ -578,11 +620,53 @@ export function mountField(doc, bus, params = {}) {
     const value = Number(epsInput.value);
     if (!Number.isFinite(value) || value < 1 || value > 80) {
       epsInput.value = String(scene.epsR);
-      message = 'eps_r stays between 1 and 80';
+      message = 'slow-down factor stays between 1 and 80';
       updateReadout();
       return;
     }
     scene.epsR = value;
+    scene.materialLabel = '';
+    materialPreset.value = 'custom';
+  });
+  sigmaInput.addEventListener('change', () => {
+    const value = Number(sigmaInput.value);
+    if (!Number.isFinite(value) || value < 0 || value > 1e8) {
+      sigmaInput.value = String(scene.sigma);
+      message = 'electrical loss stays between 0 and 1e8 S/m';
+      updateReadout();
+      return;
+    }
+    scene.sigma = value;
+    scene.materialLabel = '';
+    materialPreset.value = 'custom';
+  });
+  materialPreset.addEventListener('change', () => {
+    const picked = GPR_MATERIALS.find((item) => item.id === materialPreset.value);
+    if (!picked) {
+      scene.materialLabel = '';
+      return;
+    }
+    scene.epsR = picked.epsR;
+    scene.sigma = picked.sigma;
+    scene.materialLabel = picked.label;
+    epsInput.value = String(picked.epsR);
+    sigmaInput.value = String(picked.sigma);
+    message = `${picked.label}: slow-down ${picked.epsR}, loss ${picked.sigma} S/m. Draw an insulator block to place it.`;
+    updateReadout();
+  });
+  cellSize.addEventListener('change', () => {
+    const picked = CELL_SIZES.find((item) => item.id === cellSize.value);
+    const dx = picked ? picked.dx : Number(cellSize.value);
+    if (!(dx > 0)) {
+      cellSize.value = CELL_SIZES.find((item) => item.dx === scene.dx)?.id || '1';
+      message = 'cell size must be positive';
+      updateReadout();
+      return;
+    }
+    scene.dx = dx;
+    scene.dy = dx;
+    message = `Cell size ${formatCellSize(dx)}. The stability ratio is unchanged.`;
+    rebuild('time');
   });
   must('play').addEventListener('click', () => { play(); });
   must('pause').addEventListener('click', pause);

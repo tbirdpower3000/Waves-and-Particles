@@ -30,8 +30,15 @@
         <button type="button" id="mode-tmz" data-mode="tmz" aria-pressed="true" title="Full electromagnetic model: the vertical electric field Ez with in-plane magnetic fields Hx and Hy, in SI units.">Electromagnetic mode</button>
         <button type="button" id="mode-scalar" data-mode="scalar" aria-pressed="false" title="A generic single-quantity wave equation with the same speed and the same εr slowing. It's not a full electromagnetic field.">Simple wave mode</button>
         <button type="button" id="tool-metal" data-tool="metal" aria-pressed="true" aria-label="Draw metal" title="Drag a rectangle of perfect electric conductor (PEC). Waves reflect completely and the field inside is zero.">Draw metal</button>
-        <button type="button" id="tool-dielectric" data-tool="dielectric" aria-pressed="false" aria-label="Draw insulator block" title="Drag a rectangle of non-conducting material such as glass or plastic, using the εr value set beside it.">Draw insulator block</button>
+        <button type="button" id="tool-dielectric" data-tool="dielectric" aria-pressed="false" aria-label="Draw insulator block" title="Drag a rectangle of material using the slow-down and loss values set beside it.">Draw insulator block</button>
         <label class="eps" title="Relative permittivity (unitless, 1–80). Waves travel √εr times slower inside. Water is about 80. Applies to the next block you draw.">Material slow-down factor <input id="eps-r" type="number" min="1" max="80" step="0.1" value="4" title="Relative permittivity (unitless, 1–80). Waves travel √εr times slower inside. Water is about 80. Applies to the next block you draw."></label>
+        <label class="loss" title="Conductivity in siemens per metre. Zero means no electrical loss. Sea water is about 3. Applies to the next block you draw.">Electrical loss <input id="sigma" type="number" min="0" max="100000000" step="any" value="0" title="Conductivity in siemens per metre. Zero means no electrical loss. Sea water is about 3. Applies to the next block you draw."></label>
+        <label class="material" title="Fills slow-down and loss from a ground-radar table. Draw an insulator block to place that material.">Ground material
+          <select id="material-preset" title="Fills slow-down and loss from a ground-radar table. Draw an insulator block to place that material."></select>
+        </label>
+        <label class="cell" title="Width of one grid cell. The stability ratio stays the same. Only the physical size and the wave frequency change.">Cell size
+          <select id="cell-size" title="Width of one grid cell. The stability ratio stays the same. Only the physical size and the wave frequency change."></select>
+        </label>
         <button type="button" id="tool-tx" data-tool="tx" aria-pressed="false" aria-label="Place transmitter" title="Click a cell to place the wave source, which is a continuous sine wave at the chosen frequency.">Place transmitter</button>
         <button type="button" id="tool-rx" data-tool="rx" aria-pressed="false" aria-label="Place receiver probe" title="Click a cell to place a probe that records the field over time. Up to 4 probes.">Place receiver probe</button>
         <label class="freq" title="Grid cells across one wavelength (8–64). More cells means a lower frequency and better accuracy. 24 cells is about 12.5 MHz.">Cells per wavelength <input id="freq" type="number" min="8" max="64" step="1" value="24" title="Grid cells across one wavelength (8–64). More cells means a lower frequency and better accuracy. 24 cells is about 12.5 MHz."></label>
@@ -55,6 +62,7 @@
       </div>
       <div class="readout-wrap">
         <p id="field-readout" class="readout" aria-label="Last action" title="The most recent event, such as running, paused, grid rebuilt or an input error."></p>
+        <p id="media-warning" class="warn" role="status" aria-label="Grid resolution warning" title="Warns when a drawn material has under 10 cells per wavelength, or the wave fades in under 2 cells."></p>
         <p class="field-key">
           <span title="Cells outside this line are a perfectly matched layer (CPML) that soaks up outgoing waves to imitate open space.">Absorbing edge boundary</span>
           <span title="Location of the wave source.">Transmitter</span>

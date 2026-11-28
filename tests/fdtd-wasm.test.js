@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { C0 } from '../src/fdtd.js';
+import { EPS0, cpmlCase, interfaceCase, lossCase } from './media-accept.js';
 import { createFDTD, loadWasmFDTD } from '../src/wasm/index.js';
 
 function log(line) {
@@ -218,12 +219,12 @@ test('A2 cylindrical spreading on the WASM backend', async () => {
   log(`A2 WASM PASS max |dev|=${(100 * maxDev).toFixed(2)}% slope=${slope.toFixed(3)}`);
 });
 
-test('A3 PEC reflection on the WASM backend', async () => {
+test('A3/T4 PEC reflection on the WASM backend', async () => {
   const api = await loadWasmFDTD();
   const { mag, nFree } = lineReflect(api, { pec: true, cellsFree: 40 });
   const err = Math.abs(mag - 1);
-  assert.ok(err <= 0.02, `|R|=${mag}`);
-  log(`A3 WASM PASS |R|=${mag.toFixed(6)} err=${(100 * err).toFixed(4)}% at ${nFree} cells/λ`);
+  assert.ok(err <= 1e-3, `|R|=${mag}`);
+  log(`A3/T4 WASM PASS |R|=${mag.toFixed(6)} err=${err.toExponential(3)} within 1e-3 at ${nFree} cells/λ`);
 });
 
 test('A4 PML energy on the WASM backend', async () => {
@@ -323,6 +324,73 @@ test('A9 steps/s JS vs WASM at 256^2 and 512^2', async () => {
   log(
     `A9 SUMMARY Node ${process.version} 256=${summary[256].js.toFixed(1)}/${summary[256].wasm.toFixed(1)} ratio=${summary[256].ratioMed.toFixed(3)} var=${summary[256].variance.toExponential(3)} 512=${summary[512].js.toFixed(1)}/${summary[512].wasm.toFixed(1)} ratio=${summary[512].ratioMed.toFixed(3)} var=${summary[512].variance.toExponential(3)}`,
   );
+});
+
+test('T1–T3 and T6 on WASM grids the 2048 cap allows', async () => {
+  const api = await loadWasmFDTD();
+  // The stated 6000-cell strip exceeds the WASM grid cap. These mirrors keep
+  // the brief's minimums that still fit: source ≥ 580 cells before the
+  // interface, far probe within 3 e-folds, record ≥ n/S, echo inside the
+  // record. T6's reference is 2048; its own echo arrives after this record.
+  const fresnel = [
+    { eps1: 1, eps2: 4 },
+    { eps1: 4, eps2: 9 },
+    { eps1: 1, eps2: 25 },
+  ];
+  for (const item of fresnel) {
+    const out = interfaceCase(api, {
+      ...item,
+      nx: 1800,
+      m0: 1000,
+      source: 420,
+      lead: 200,
+      depth: 80,
+      nIn: 20,
+      factor: 2.4,
+    });
+    for (const row of out.rows) {
+      const gErr = Math.abs(row.mag - row.magDisc);
+      const tErr = Math.abs(row.trans.mag - row.trans.disc);
+      log(`T1 WASM ${item.eps1}->${item.eps2} ${row.scale} f0 |Γ| err=${gErr.toExponential(2)} |T| err=${tErr.toExponential(2)}`);
+      assert.ok(gErr <= 1e-3 && tErr <= 1e-3, `|Γ| ${gErr} |T| ${tErr}`);
+    }
+  }
+  const loss = lossCase(api, {
+    nx: 1800,
+    m0: 1000,
+    source: 420,
+    tanDelta: 1,
+    factor: 2,
+  });
+  assert.ok(loss.aL2 <= 3 + 1e-9);
+  for (const row of loss.rows) {
+    log(`T2 WASM tanδ=1 ${row.scale} f0 αRel=${row.alphaRel.toExponential(2)} βRel=${row.betaRel.toExponential(2)}`);
+    assert.ok(row.alphaRel <= 1e-3 && row.betaRel <= 1e-3);
+  }
+  const f0 = C0 / 40;
+  const conductor = interfaceCase(api, {
+    nx: 1800,
+    m0: 1000,
+    source: 420,
+    lead: 200,
+    depth: 4,
+    eps1: 1,
+    eps2: 1,
+    sig2: 10 * 2 * Math.PI * f0 * EPS0,
+    nIn: 40,
+    factor: 2.4,
+    contPlane: 0.5,
+  });
+  for (const row of conductor.rows) {
+    log(`T3 WASM σ/ωε0=10 ${row.scale} f0 phaseDisc=${row.phaseDiscDeg.toFixed(4)}° |Γ| err=${Math.abs(row.mag - row.magDisc).toExponential(2)}`);
+    assert.ok(Math.abs(row.mag - row.magDisc) <= 1e-3);
+    assert.ok(Math.abs(row.phaseDiscDeg) <= 0.05, `phase ${row.phaseDiscDeg}`);
+  }
+  for (const epsR of [1, 80]) {
+    const out = cpmlCase(api, { epsR, nIn: 10, nxRef: 2048 });
+    log(`T6 WASM εr=${epsR} N=10 R=${out.db.toFixed(2)} dB (ref 2048, cap)`);
+    assert.ok(out.db <= -85, `R ${out.db} dB`);
+  }
 });
 
 test('createGrid rejects a non-integer size and a grid past the cap', async () => {

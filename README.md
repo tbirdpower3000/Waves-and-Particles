@@ -26,7 +26,7 @@ python3 -m http.server 8000
 | BPSK, identity channel, Eb/N0 = 6 dB, 1e6 bits | 2406 errors (BER 2.406e-3) | 2.3883e-3 |
 | Courant time step | S=0.700036 | S <= 1/sqrt(2); dt = 0.99/(c sqrt(1/dx^2 + 1/dy^2)) |
 | Free-space spreading | 0.28% | within 5% of r^-1/2, r=50 to 200 |
-| PEC wall, normal incidence | \|R\|=0.999999 | 1 within 2% |
+| PEC wall, normal incidence | \|R\|=0.999999 | 1 within 1e-3 |
 | PML boundary | 2.058e-9 | reflected energy under 1% (-20 dB) |
 | Dielectric slab, eps_r = 4 | \|R\|=0.335932 | 1/3 within 3% |
 | GPU field vs CPU (A7) | UNKNOWN on SwiftShader | rel L2 under 1e-3 after 500 steps on hardware |

@@ -184,7 +184,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   outline-offset: 1px;
 }
 
-label.eps, label.seed, label.scheme, label.channel {
+label.eps, label.loss, label.material, label.cell, label.freq, label.preset, label.seed, label.scheme, label.channel {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -193,6 +193,18 @@ label.eps, label.seed, label.scheme, label.channel {
 
 input[type="number"] { width: 72px; }
 #eps-r { width: 52px; }
+#sigma { width: 72px; }
+
+#media-warning {
+  margin: 0;
+  padding: 0 8px 4px;
+  color: #ffd38a;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+#media-warning:empty { display: none; }
 
 .stage, .plot-canvas, .probe-plot { position: relative; min-height: 0; min-width: 0; }
 

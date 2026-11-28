@@ -37,7 +37,9 @@ import {
   addProbe,
   cellFromOffset,
   createScene,
+  formatCellSize,
   materialFromRect,
+  mediaAdvisory,
   rebuildGrid,
   rectFromCells,
   sourceTiming,
@@ -233,8 +235,32 @@ test('scene rebuilds only through the contract exports', () => {
   assert.match(addProbe(scene, 9, 10).reason, /4 receiver probes maximum/);
   const rect = rectFromCells({ i: 4, j: 1 }, { i: 2, j: 6 });
   assert.deepEqual(rect, { x0: 2, y0: 1, x1: 4, y1: 6 });
-  assert.equal(materialFromRect(rect, 'metal', 4).pec, true);
+  assert.equal(materialFromRect(rect, 'metal', 4, 3).pec, true);
+  assert.equal(materialFromRect(rect, 'metal', 4, 3).sigma, 0);
   assert.equal(materialFromRect(rect, 'dielectric', 4).epsR, 4);
+  assert.equal(materialFromRect(rect, 'dielectric', 4).sigma, 0);
+  assert.equal(materialFromRect(rect, 'dielectric', 80, 0.5, 'fresh water').sigma, 0.5);
+  assert.equal(formatCellSize(1), '1 m');
+  assert.equal(formatCellSize(0.0075), '0.75 cm');
+  const coarse = mediaAdvisory({
+    dx: 1,
+    cellsPerLambda: 24,
+    materials: [{ epsR: 25, sigma: 0, pec: false, label: 'saturated sand' }],
+  });
+  assert.match(coarse, /4\.8 cells per wavelength/);
+  assert.match(coarse, /10 or more/);
+  assert.equal(mediaAdvisory({
+    dx: 1,
+    cellsPerLambda: 24,
+    materials: [{ epsR: 4, sigma: 0, pec: false, label: 'dry sand' }],
+  }), '');
+  const skin = mediaAdvisory({
+    dx: 1,
+    cellsPerLambda: 24,
+    materials: [{ epsR: 1, sigma: 5.96e7, pec: false, label: 'copper' }],
+  });
+  assert.match(skin, /Skin depth/);
+  assert.match(skin, /under 2/);
   assert.deepEqual(cellFromOffset(0, 0, 100, 50, 10, 5), { i: 0, j: 0 });
   assert.deepEqual(cellFromOffset(99.9, 49.9, 100, 50, 10, 5), { i: 9, j: 4 });
   assert.equal(cellFromOffset(-1, 0, 100, 50, 10, 5), null);
@@ -802,7 +828,7 @@ function installFieldDom() {
       clientHeight: 180,
     };
   }
-  for (const id of ['panel-field', 'field-canvas', 'field-state', 'field-readout', 'eps-r', 'play', 'pause', 'use-gpu', 'preset', 'freq', 'clear-geometry', 'reset', 'backend-label']) {
+  for (const id of ['panel-field', 'field-canvas', 'field-state', 'field-readout', 'eps-r', 'sigma', 'material-preset', 'cell-size', 'media-warning', 'play', 'pause', 'use-gpu', 'preset', 'freq', 'clear-geometry', 'reset', 'backend-label']) {
     const node = createElement(id === 'field-canvas' ? 'canvas' : 'button');
     node.id = id;
     if (id === 'eps-r' || id === 'freq') node.value = id === 'freq' ? '24' : '4';

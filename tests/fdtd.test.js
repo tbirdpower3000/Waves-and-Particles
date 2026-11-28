@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import {
   C0,
@@ -9,6 +10,15 @@ import {
   addProbe,
   step,
 } from "../src/fdtd.js";
+import { EPS0, cpmlCase, interfaceCase, lossCase } from "./media-accept.js";
+
+const api = { createGrid, setMaterial, addSource, addProbe, step };
+
+function sha256(array) {
+  return createHash("sha256")
+    .update(Buffer.from(array.buffer, array.byteOffset, array.byteLength))
+    .digest("hex");
+}
 
 function log(line) {
   console.log(line);
@@ -179,11 +189,11 @@ test("A2 cylindrical r^-1/2 within 5% and late-time 1/t tail", () => {
   );
 });
 
-test("A3 PEC |R|=1 within 2%", () => {
+test("A3/T4 PEC |R|=1 within 1e-3", () => {
   const { mag, nFree } = lineReflect({ pec: true, cellsFree: 40 });
   const err = Math.abs(mag - 1);
-  assert.ok(err <= 0.02, `|R|=${mag}`);
-  log(`A3 PASS |R|=${mag.toFixed(6)} err=${(100 * err).toFixed(4)}% at ${nFree} cells/λ (normal incidence)`);
+  assert.ok(err <= 1e-3, `|R|=${mag}`);
+  log(`A3/T4 PASS |R|=${mag.toFixed(6)} err=${err.toExponential(3)} within 1e-3 at ${nFree} cells/λ (normal incidence)`);
 });
 
 test("A4 boundary reflection energy < 1%", () => {
@@ -356,4 +366,109 @@ test("A9 CPU steps/s at 256^2, 512^2, and 1024^2", () => {
   report(256, 80);
   report(512, 40);
   report(1024, 12);
+});
+
+test("vacuum CPML and field stay byte-identical at eps_r = 1", () => {
+  const grid = createGrid({ nx: 64, ny: 48, dx: 1, dy: 1, pml: 8 });
+  const profiles = sha256(grid.aEx);
+  assert.equal(profiles, "afd1ee3120328c31ba97bc89377d47ee0c64ddd53ca71ccd3d994163d79e1723");
+  setMaterial(grid, { x0: 20, y0: 10, x1: 40, y1: 30, epsR: 9, sigma: 0.01 });
+  assert.equal(sha256(grid.aEx), profiles, "an interior material must not retune the vacuum PML");
+  const vac = createGrid({ nx: 64, ny: 48, dx: 1, dy: 1, pml: 8 });
+  const f0 = C0 / 24;
+  addSource(vac, { i: 20, j: 24, kind: "gaussian", f0, t0: 2 / f0, spread: 0.8 / f0, amp: 1 });
+  step(vac, 200);
+  assert.equal(sha256(vac.field), "0a7def5ba9a539c672af6276adb8dc19879a2e33e92d4bf5ee24aa77e1dbf690");
+  const s = (dx) => (C0 * courantDt(dx, dx)) / dx;
+  assert.ok(Math.abs(s(1) - s(0.0075)) <= 1e-12);
+  assert.ok(Math.abs(s(1) - s(0.0017)) <= 1e-12);
+  log("vacuum fingerprint unchanged; Courant S is independent of dx");
+});
+
+test("T1 Fresnel R and T at a dielectric step", () => {
+  const cases = [
+    { eps1: 1, eps2: 4 },
+    { eps1: 4, eps2: 9 },
+    { eps1: 1, eps2: 25 },
+  ];
+  for (const item of cases) {
+    const out = interfaceCase(api, { ...item, nIn: 20 });
+    for (const row of out.rows) {
+      const gErr = Math.abs(row.mag - row.magDisc);
+      const tErr = Math.abs(row.trans.mag - row.trans.disc);
+      const gCont = Math.abs(row.mag - row.magCont) / row.magCont;
+      const tCont = Math.abs(row.trans.mag - row.trans.cont) / row.trans.cont;
+      log(
+        `T1 ${item.eps1}->${item.eps2} ${row.scale} f0 |Γ|=${row.mag.toFixed(6)} discErr=${gErr.toExponential(2)} cont=${(100 * gCont).toFixed(3)}% |T|=${row.trans.mag.toFixed(6)} discErr=${tErr.toExponential(2)} cont=${(100 * tCont).toFixed(3)}% N=${row.nDense.toFixed(2)}`,
+      );
+      assert.ok(gErr <= 1e-3, `|Γ| ${row.mag} vs ${row.magDisc}`);
+      assert.ok(tErr <= 1e-3, `|T| ${row.trans.mag} vs ${row.trans.disc}`);
+      assert.ok(row.nDense >= 16, `N ${row.nDense}`);
+      assert.ok(gCont <= 0.03, `continuous |Γ| ${(100 * gCont).toFixed(2)}%`);
+      assert.ok(tCont <= 0.03, `continuous |T| ${(100 * tCont).toFixed(2)}%`);
+    }
+  }
+});
+
+test("T2 lossy attenuation inside 3 skin depths", () => {
+  const cases = [
+    { name: "long tanδ=0.1", nx: 6000, m0: 3000, source: 1000, tanDelta: 0.1 },
+    { name: "long tanδ=1", nx: 6000, m0: 3000, source: 1000, tanDelta: 1 },
+    { name: "short tanδ=0.1", nx: 3000, m0: 1580, source: 1000, tanDelta: 0.1 },
+    { name: "short tanδ=1", nx: 3000, m0: 1580, source: 1000, tanDelta: 1 },
+  ];
+  for (const item of cases) {
+    const out = lossCase(api, item);
+    assert.ok(out.aL2 <= 3 + 1e-9, `α L2 ${out.aL2}`);
+    assert.ok(item.m0 - item.source >= 580);
+    for (const row of out.rows) {
+      log(
+        `T2 ${item.name} ${row.scale} f0 αRel=${row.alphaRel.toExponential(2)} βRel=${row.betaRel.toExponential(2)} αCont=${(100 * row.alphaContRel).toFixed(3)}% βCont=${(100 * row.betaContRel).toFixed(3)}% N=${row.nDense.toFixed(2)} αL2=${out.aL2.toFixed(3)} L=${out.L1}/${out.L2}`,
+      );
+      assert.ok(row.alphaRel <= 1e-3, `α ${row.alphaRel}`);
+      assert.ok(row.betaRel <= 1e-3, `β ${row.betaRel}`);
+      assert.ok(row.nDense >= 15.5, `N ${row.nDense}`);
+      assert.ok(row.alphaContRel <= 0.035, `continuous α ${row.alphaContRel}`);
+      assert.ok(row.betaContRel <= 0.01, `continuous β ${row.betaContRel}`);
+    }
+  }
+});
+
+test("T3 conductor reflection phase on the stated plane", () => {
+  const cases = [
+    { name: "σ/ωε0=10", ratio: 10, contPlane: 0.5, depth: 4 },
+    { name: "σ/ωε0=1e4", ratio: 1e4, contPlane: 1, depth: 1 },
+  ];
+  for (const item of cases) {
+    const dx = 1;
+    const nIn = 40;
+    const f0 = C0 / (nIn * dx);
+    const out = interfaceCase(api, {
+      eps1: 1,
+      eps2: 1,
+      sig2: item.ratio * (2 * Math.PI * f0) * EPS0,
+      nIn,
+      depth: item.depth,
+      contPlane: item.contPlane,
+    });
+    for (const row of out.rows) {
+      const gErr = Math.abs(row.mag - row.magDisc);
+      const gCont = Math.abs(row.mag - row.magCont) / row.magCont;
+      log(
+        `T3 ${item.name} ${row.scale} f0 |Γ|=${row.mag.toFixed(6)} discErr=${gErr.toExponential(2)} cont=${(100 * gCont).toFixed(3)}% phaseDisc=${row.phaseDiscDeg.toFixed(4)}° phaseCont=${row.phaseContDeg.toFixed(3)}° plane=${item.contPlane} dx`,
+      );
+      assert.ok(gErr <= 1e-3, `|Γ| ${gErr}`);
+      assert.ok(gCont <= 0.03, `continuous |Γ| ${gCont}`);
+      assert.ok(Math.abs(row.phaseDiscDeg) <= 0.05, `phase vs discrete ${row.phaseDiscDeg}`);
+      assert.ok(Math.abs(row.phaseContDeg) <= 2, `phase vs continuous ${row.phaseContDeg}`);
+    }
+  }
+});
+
+test("T6 scaled CPML echo at or below -85 dB", () => {
+  for (const epsR of [1, 4, 25, 80]) {
+    const out = cpmlCase(api, { epsR, nIn: 10, nxRef: 6000 });
+    log(`T6 εr=${epsR} N=10 R=${out.db.toFixed(2)} dB (${out.nSteps} steps, ref 6000)`);
+    assert.ok(out.db <= -85, `R ${out.db} dB`);
+  }
 });
