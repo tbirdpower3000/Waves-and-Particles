@@ -6,7 +6,6 @@
 **Scripts:** unchanged from r0 and still the source of every number not listed in the changelog: `media_r0_targets.py`, `media_r0_fdtd1d.py`, `media_r0_stability.py`. New in r1: `media_r1_common.py` (shared 1D replica plus a driver that runs the repo's real `src/fdtd.js` through node, read-only), `media_r1_repo_run.mjs` (the node driver), `media_r1_cpml.py` (R1), `media_r1_t2_geometry.py` and `media_r1_t2_cont.py` (R2), `media_r1_interface.py` (T1 and T3 on the real solver; R3 and the T1 gate), `media_r1_nits.py` (R4). Each `.py` has a matching `.out`. The older `media_*.py` files in this folder are from the lost run. This brief does not use them.
 **Reused by reference (not re-derived):** `fdtd-validation-brief-r1.md` (sha `3f09a066…`, passed review): Courant limit (V1), 2D Green's function and late-time tail (V2), PEC phase (V3), discrete Fresnel Γ̃ (V4, Schneider eqs. 7.40, 7.72, 7.96), CPML σ_opt and κ/α ranges (§2), and the Yee dispersion method (§3).
 
-
 ## Changelog r0 → r1 (repair cycle 1 of 2; responds to `sciencelab-review-of-media-vacuum-brief-r0-b4967eda.md`)
 
 | Repair | What changed | Where in r1 |
@@ -25,7 +24,6 @@
 5. **The repo's CPML is weaker in a dense host than r0 said, and 1/√εr scaling fixes it.** With the echo included (r0 stopped recording before it arrived), the unmodified 10-cell CPML reflects **−88.8 to −91.7 dB in vacuum, −69.8 to −78.5 dB at εr = 25 and −64.9 to −70.8 dB at εr = 80** (N_in = 10 to 40, normal incidence, 1D). Scaling σ_max by 1/√εr gives **−88.4 to −91.9 dB at every εr**, a 13 to 24 dB gain at εr = 25 and 80. A 20-cell unscaled CPML reaches −90 dB at εr = 80. Both versions are adequate for teaching (−65 dB is a 0.056 % amplitude echo), but **r0's T6 gate would fail the unmodified repo**. Oblique incidence in 2D is UNKNOWN (COMPUTED, `media_r1_cpml.out`).
 
 **Recommended first PR (PR-M1):** expose σ, add sourced GPR material presets and a "cells per wavelength in the densest medium" rule, and add six acceptance tests (§5). It touches no shader and adds no buffer. **Decision for Code Lab:** keep the CPML as is and gate T6 at −60 dB, or add the 1/√εr scaling (two code sites, §3.1) and gate at −85 dB.
-
 
 ## 1. The solver as it stands (repo facts, QUOTED from the code)
 
@@ -90,7 +88,6 @@ The method is the 2D Yee relation from the prior brief §3. A wave in a medium s
 - **Possible but out of scope:** real Casimir forces from classical FDTD. Rodriguez, McCauley, Joannopoulos and Johnson evolve E and H "in response to a set of current sources, in a modified medium with frequency-independent conductivity" (QUOTED, arXiv:0904.0267). Meep's tutorial adds σ ≈ 0.5/d and integrates a stress tensor over a closed surface (QUOTED). The method needs many source runs per geometry. **Cost: high (ESTIMATED).**
 - **Scale check:** the ideal-PEC 3D pressure `π²ħc/(240a⁴)` (QUOTED formula) is **1.3 mPa at a = 1 µm** and **1.3e-27 Pa at the app's 1 m cell scale** (COMPUTED). A force readout at app scale would mean nothing.
 
-
 ## 3. Media
 
 ### 3.1 Per-cell εr, μr, σ
@@ -113,7 +110,6 @@ The method is the 2D Yee relation from the prior brief §3. A wave in a medium s
 - **Band and thickness (COMPUTED):** across 0.8 to 1.2 f0 at N_in = 20 the unmodified repo gives −91.6 to −91.3 (εr = 1), −85.7 to −85.1 (4), −79.0 to −76.1 (25) and −70.0 to −71.3 dB (80); the scaled version gives −91.9 to −90.8 dB throughout. Thickness at εr = 80, N_in = 20: unmodified **−70.1 / −82.4 / −90.1 dB at 10 / 15 / 20 cells**; scaled **−91.9 / −101.6 / −109.1 dB**. At εr = 25: −78.2 / −87.6 / −95.2 (unmodified), −91.6 / −101.6 / −109.1 (scaled).
 - **Why the vacuum floor is about −91.7 dB (ESTIMATED):** it does not depend on N or εr once scaled, so it looks like discretization reflection of the cubic profile at 10 cells. The unmodified repo is worse in a dense host because its peak σ is √εr times σ_opt, which makes the ramp steeper per cell.
 - **Recommendation:** **both options are defensible for a teaching tool, and neither is needed for PR-M1.** (a) Keep the CPML and set T6 at −60 dB (worst measured −64.9, margin 4.9 dB). (b) Divide the CPML σ by √εr of the host at the boundary (`sigmaNormMax` in `src/fdtd.js:69-72` and `sigma_norm_max` in `rust/fdtd-wasm/src/lib.rs:28-30`; the GPU path reads the same `a`/`b` arrays through `packPml`, `webgpu.js:269-282`, so it follows) and set T6 at −85 dB (worst measured −88.4, margin 3.4 dB). With (b), 10 cells give −88 to −92 dB at εr up to 80; unmodified needs 20 cells to reach −90 dB at εr = 80. Option (b) assumes a uniform host at the boundary. Mixed hosts along an edge are untested (UNKNOWN), and gprMax uses the average εr of the underlying material (QUOTED).
-
 
 ### 3.2 Dispersive media
 
@@ -183,7 +179,6 @@ Sensors & Software *Ground Penetrating Radar Survey Design* (1992–1999), Table
 ### 3.4 Grid requirements for GPR (COMPUTED, `media_r0_targets.out` §7)
 
 At 20 cells per in-medium λ for f_max = 1 GHz: dry sand needs **dx = 0.75 cm** (512 cells span 3.84 m, dt = 17.5 ps). Saturated sand needs **0.30 cm** (1.53 m). Water needs **0.17 cm** (0.86 m, dt = 3.9 ps). At f_max = 200 MHz the cells are 5× larger: dry sand 3.75 cm spans 19.2 m. **The 1 m default cell cannot model GPR above about 10 MHz in soil**, so PR-M1 needs a cell-size control or presets that set dx (ESTIMATED).
-
 
 ## 4. Options ranked by teaching value against cost (ESTIMATED)
 
