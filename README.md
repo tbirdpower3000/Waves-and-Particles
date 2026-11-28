@@ -38,7 +38,7 @@ The 1e6-bit count is the measured BPSK run from the merged signal chain (seed 20
 
 Run that from the repo root with Node 20 or Node 22. `npm test` is the same command. Do not pass a directory: `node --test tests/` fails on Node 21 and newer because the runner treats the directory as a file. `node tests/*.test.js` without `--test` executes only the first file. GitHub Actions runs `node --test` on Node 20 and Node 22 for pull requests and for pushes to `main`, then a headless Chromium job at 1100×800.
 
-- `tests/fdtd.test.js` checks the CPU reference: Courant dt, cylindrical spreading, PEC reflection, PML energy, and the εr=4 Fresnel reflection.
+- `tests/fdtd.test.js` checks the CPU reference: Courant dt, cylindrical spreading, PEC reflection within 1e-3, PML energy, the εr=4 Fresnel reflection, lossy attenuation, conductor phase, host-scaled CPML at or below −85 dB, mixed-host edges, and simple-wave conductivity.
 - `tests/fdtd-gpu.test.js` checks A7, GPU field against the CPU reference. It is UNKNOWN when only SwiftShader is available.
 - `tests/rng.test.js` checks the seeded generator: uniform in (0, 1), normal mean and variance, and the brief's splitmix32 and sfc32 vectors.
 - `tests/signal.test.js` checks modulation, convolution, AWGN scaling, demodulation on the channel cursor, BER including the 1e6-bit BPSK case, the FFT, and the chirp.

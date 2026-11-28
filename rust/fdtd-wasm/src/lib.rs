@@ -195,7 +195,9 @@ impl Grid {
             return;
         }
         let eps = self.eps_of(self.eps_r[id]);
-        let loss = (self.sigma[id] * self.dt) / (2.0 * eps);
+        // σ is S/m. Scalar ε = εr/c², and ε0 c² = 1/μ0, so σ*μ0 gives the same L.
+        let sigma = if self.mode_tmz { self.sigma[id] } else { self.sigma[id] * MU0 };
+        let loss = (sigma * self.dt) / (2.0 * eps);
         let den = 1.0 + loss;
         self.ca[id] = (1.0 - loss) / den;
         self.cb[id] = self.dt / eps / den;
@@ -210,30 +212,31 @@ impl Grid {
         }
     }
 
-    fn mean_eps(&self, i0: usize, i1: usize, j0: usize, j1: usize) -> f64 {
-        let mut sum = 0.0;
-        let mut count = 0.0;
+    fn min_eps(&self, i0: usize, i1: usize, j0: usize, j1: usize) -> f64 {
+        let mut min = f64::INFINITY;
         for j in j0..=j1 {
             for i in i0..=i1 {
                 let e = self.eps_r[j * self.nx + i];
-                sum += if e > 0.0 { e } else { 1.0 };
-                count += 1.0;
+                let host = if e > 0.0 { e } else { 1.0 };
+                if host < min {
+                    min = host;
+                }
             }
         }
-        if count == 0.0 { 1.0 } else { sum / count }
+        if min.is_finite() { min } else { 1.0 }
     }
 
     fn host_eps(&self) -> (f64, f64, f64, f64) {
         if self.pml == 0 {
             return (1.0, 1.0, 1.0, 1.0);
         }
-        let x_lo = self.mean_eps(0, self.pml - 1, 0, self.ny - 1);
-        let x_hi = self.mean_eps(self.nx - self.pml, self.nx - 1, 0, self.ny - 1);
+        let x_lo = self.min_eps(0, self.pml - 1, 0, self.ny - 1);
+        let x_hi = self.min_eps(self.nx - self.pml, self.nx - 1, 0, self.ny - 1);
         if self.periodic_y {
             return (x_lo, x_hi, 1.0, 1.0);
         }
-        let y_lo = self.mean_eps(0, self.nx - 1, 0, self.pml - 1);
-        let y_hi = self.mean_eps(0, self.nx - 1, self.ny - self.pml, self.ny - 1);
+        let y_lo = self.min_eps(0, self.nx - 1, 0, self.pml - 1);
+        let y_hi = self.min_eps(0, self.nx - 1, self.ny - self.pml, self.ny - 1);
         (x_lo, x_hi, y_lo, y_hi)
     }
 

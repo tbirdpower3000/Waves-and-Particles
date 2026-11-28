@@ -295,6 +295,7 @@ export async function createWebGPUStepper(grid) {
   const { nx, ny } = grid;
   const n = nx * ny;
   const pmlPack = packPml(grid);
+  const pmlMirror = pmlPack.data.slice();
   const params = new ArrayBuffer(64);
   const u32 = new Uint32Array(params);
   const i32 = new Int32Array(params);
@@ -442,7 +443,20 @@ export async function createWebGPUStepper(grid) {
     }
   }
 
+  function syncPml(next) {
+    const packed = packPml(next).data;
+    if (packed.length !== pmlMirror.length) return;
+    for (let i = 0; i < packed.length; i++) {
+      if (packed[i] === pmlMirror[i]) continue;
+      pmlMirror.set(packed);
+      device.queue.writeBuffer(buffers[7], 0, pmlMirror);
+      materialBytesUploaded += pmlMirror.byteLength;
+      return;
+    }
+  }
+
   function syncMaterials(next = grid) {
+    syncPml(next);
     const changed = [];
     const bits = new Float32Array(1);
     const asF32 = (value) => {

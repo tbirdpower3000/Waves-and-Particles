@@ -393,6 +393,27 @@ test('T1–T3 and T6 on WASM grids the 2048 cap allows', async () => {
   }
 });
 
+test('simple-wave dry sand matches JS on the WASM backend', async () => {
+  const js = await import('../src/fdtd.js');
+  const wasm = await loadWasmFDTD();
+  const sand = { epsR: 4, sigma: 1e-5 };
+  const build = (api) => {
+    const g = api.createGrid({ nx: 48, ny: 16, dx: 1, dy: 1, mode: 'scalar', pml: 4 });
+    api.setMaterial(g, { x0: 0, y0: 0, x1: 47, y1: 15, epsR: sand.epsR, sigma: sand.sigma });
+    api.addSource(g, { i: 12, j: 8, kind: 'sine', f0: C0 / 20, amp: 1 });
+    return g;
+  };
+  const a = build(js);
+  const b = build(wasm);
+  const ca = a.ca[8 * 48 + 20];
+  assert.ok(ca > 0.99, `Ca ${ca}`);
+  js.step(a, 80);
+  wasm.step(b, 80);
+  const err = relL2(a.field, b.field64());
+  log(`D2 WASM scalar dry sand relL2=${err.toExponential(3)} Ca=${ca.toFixed(6)}`);
+  assert.ok(err < 1e-6, `relL2 ${err}`);
+});
+
 test('createGrid rejects a non-integer size and a grid past the cap', async () => {
   const api = await loadWasmFDTD();
   assert.throws(

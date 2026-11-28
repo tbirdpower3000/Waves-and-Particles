@@ -11,6 +11,7 @@ import {
   step,
 } from "../src/fdtd.js";
 import { EPS0, cpmlCase, interfaceCase, lossCase } from "./media-accept.js";
+import { GPR_MATERIALS } from "../src/ui/scene.js";
 
 const api = { createGrid, setMaterial, addSource, addProbe, step };
 
@@ -463,6 +464,115 @@ test("T3 conductor reflection phase on the stated plane", () => {
       assert.ok(Math.abs(row.phaseContDeg) <= 2, `phase vs continuous ${row.phaseContDeg}`);
     }
   }
+});
+
+function edgeEchoDb(epsR, { ground = false, mainPml = false } = {}) {
+  const ny = 64;
+  const pml = 10;
+  const dx = 1;
+  const airJ = 16;
+  const groundJ = 48;
+  const srcI = 36;
+  const probeI = 24;
+  const shift = 120;
+  const j = ground ? groundJ : airJ;
+  const speed = ground ? C0 / Math.sqrt(epsR) : C0;
+  const make = (nx, origin) => {
+    const grid = createGrid({ nx, ny, dx, dy: dx, pml, mode: "tmz" });
+    setMaterial(grid, { x0: 0, y0: ny / 2, x1: nx - 1, y1: ny - 1, epsR, sigma: 0 });
+    if (mainPml) {
+      const bare = createGrid({ nx, ny, dx, dy: dx, pml, mode: "tmz" });
+      for (const key of ["aEx", "bEx", "aHx", "bHx", "aEy", "bEy", "aHy", "bHy"]) {
+        grid[key].set(bare[key]);
+      }
+    }
+    const f0 = C0 / (16 * dx);
+    const spread = 3 / (Math.PI * f0);
+    const t0 = 4 * spread;
+    addSource(grid, { i: srcI + origin, j, kind: "gaussian", f0, t0, spread, amp: 1 });
+    addProbe(grid, { i: probeI + origin, j });
+    return { grid, f0, spread, t0 };
+  };
+  const near = make(140, 0);
+  const far = make(140 + shift, shift);
+  const dist = (srcI - pml) + (probeI - pml);
+  const centre = near.t0 + (dist * dx) / speed;
+  const nSteps = Math.ceil((centre + 20 * near.spread) / near.grid.dt) + 2;
+  step(near.grid, nSteps);
+  step(far.grid, nSteps);
+  const echo = near.grid.probes[0].samples.map((value, index) => value - far.grid.probes[0].samples[index]);
+  const half = 6 * near.spread;
+  const i0 = Math.max(0, Math.round((centre - half) / near.grid.dt) - 1);
+  const i1 = Math.max(i0 + 1, Math.round((centre + half) / near.grid.dt) - 1);
+  const bin = (samples, a, b) => {
+    let re = 0;
+    let im = 0;
+    const w = 2 * Math.PI * near.f0 * near.grid.dt;
+    for (let n = a; n < b && n < samples.length; n++) {
+      const phase = w * (n + 1);
+      re += samples[n] * Math.cos(phase);
+      im -= samples[n] * Math.sin(phase);
+    }
+    return Math.hypot(re, im);
+  };
+  const mag = bin(echo, i0, i1) / Math.max(bin(far.grid.probes[0].samples, i0, i1), 1e-300);
+  return 20 * Math.log10(Math.max(mag, 1e-300));
+}
+
+test("mixed-host CPML edges are not worse than the unscaled profile", () => {
+  for (const epsR of [25, 80]) {
+    for (const ground of [false, true]) {
+      const scaled = edgeEchoDb(epsR, { ground, mainPml: false });
+      const main = edgeEchoDb(epsR, { ground, mainPml: true });
+      const side = ground ? "ground" : "air";
+      log(`mixed εr=${epsR} ${side} scaled=${scaled.toFixed(2)} dB main=${main.toFixed(2)} dB delta=${(scaled - main).toFixed(2)} dB`);
+      assert.ok(scaled <= main + 0.5, `${side} εr=${epsR} ${scaled} dB vs main ${main} dB`);
+    }
+  }
+});
+
+test("simple-wave dry sand decays like the electromagnetic path", () => {
+  const sand = GPR_MATERIALS.find((item) => item.id === "dry-sand");
+  assert.ok(sand);
+  const measure = (mode) => {
+    const dx = 1;
+    const grid = createGrid({ nx: 360, ny: 4, dx, dy: dx, mode, pml: 10, periodicY: true });
+    setMaterial(grid, { x0: 0, y0: 0, x1: grid.nx - 1, y1: grid.ny - 1, epsR: sand.epsR, sigma: sand.sigma });
+    const f0 = C0 / (24 * Math.sqrt(sand.epsR) * dx);
+    const spread = 3 / (Math.PI * f0);
+    const t0 = 4 * spread;
+    const src = 70;
+    const p1 = 120;
+    const p2 = 160;
+    for (let j = 0; j < grid.ny; j++) addSource(grid, { i: src, j, kind: "gaussian", f0, t0, spread, amp: 1 });
+    addProbe(grid, { i: p1, j: 0 });
+    addProbe(grid, { i: p2, j: 0 });
+    const speed = C0 / Math.sqrt(sand.epsR);
+    const arrive = t0 + ((p2 - src) * dx) / speed;
+    step(grid, Math.ceil((arrive + 8 * spread) / grid.dt) + 4);
+    const dft = (samples, iProbe) => {
+      const travel = t0 + ((iProbe - src) * dx) / speed;
+      const a = Math.max(0, Math.round((travel - 4 * spread) / grid.dt) - 1);
+      const b = Math.round((travel + 4 * spread) / grid.dt);
+      let re = 0;
+      let im = 0;
+      const w = 2 * Math.PI * f0 * grid.dt;
+      for (let n = a; n < b && n < samples.length; n++) {
+        const phase = w * (n + 1);
+        re += samples[n] * Math.cos(phase);
+        im -= samples[n] * Math.sin(phase);
+      }
+      return Math.hypot(re, im);
+    };
+    const alpha = Math.log(dft(grid.probes[0].samples, p1) / dft(grid.probes[1].samples, p2)) / ((p2 - p1) * dx);
+    return { alpha, ca: grid.ca[p1] };
+  };
+  const em = measure("tmz");
+  const simple = measure("scalar");
+  log(`D2 dry sand Ca em=${em.ca.toFixed(6)} simple=${simple.ca.toFixed(6)} α/cell em=${(em.alpha).toExponential(3)} simple=${simple.alpha.toExponential(3)}`);
+  assert.ok(simple.ca > 0.99, `simple Ca ${simple.ca} should not look like metal`);
+  assert.ok(Math.abs(simple.ca - em.ca) / em.ca < 1e-9, `Ca ${simple.ca} vs ${em.ca}`);
+  assert.ok(Math.abs(simple.alpha - em.alpha) / Math.abs(em.alpha) < 1e-3, `decay ${simple.alpha} vs ${em.alpha}`);
 });
 
 test("T6 scaled CPML echo at or below -85 dB", () => {

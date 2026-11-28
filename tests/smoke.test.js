@@ -240,6 +240,25 @@ test('scene rebuilds only through the contract exports', () => {
   assert.equal(materialFromRect(rect, 'dielectric', 4).epsR, 4);
   assert.equal(materialFromRect(rect, 'dielectric', 4).sigma, 0);
   assert.equal(materialFromRect(rect, 'dielectric', 80, 0.5, 'fresh water').sigma, 0.5);
+  assert.equal(materialFromRect(rect, 'dielectric', '', -1).epsR, 1);
+  assert.equal(materialFromRect(rect, 'dielectric', '', -1).sigma, 0);
+  assert.equal(materialFromRect(rect, 'dielectric', 100, 1e9).epsR, 80);
+  assert.equal(materialFromRect(rect, 'dielectric', 100, 1e9).sigma, 1e8);
+  const almostTen = mediaAdvisory({
+    dx: 1,
+    cellsPerLambda: 24,
+    materials: [{ epsR: (24 / 9.96) ** 2, sigma: 0, pec: false, label: 'edge' }],
+  });
+  assert.match(almostTen, /9\.96 cells per wavelength/);
+  assert.doesNotMatch(almostTen, /only 10\.0/);
+  const html = read('index.html');
+  assert.match(html, /id="sigma"/);
+  assert.match(html, /id="material-preset"/);
+  assert.match(html, /id="cell-size"/);
+  assert.match(html, />Draw material block</);
+  assert.doesNotMatch(html, /Draw insulator block/);
+  assert.doesNotMatch(html, /1 GHz/);
+  assert.doesNotMatch(html, /about 2\.3 ns each/);
   assert.equal(formatCellSize(1), '1 m');
   assert.equal(formatCellSize(0.0075), '0.75 cm');
   const coarse = mediaAdvisory({
@@ -857,6 +876,22 @@ function installFieldDom() {
     },
   };
 }
+
+test('an unknown cell size is rejected', async () => {
+  const dom = installFieldDom();
+  try {
+    mountField(document, createBus(), { nx: 32, ny: 24, pml: 4 });
+    const cell = document.getElementById('cell-size');
+    cell.value = 'nope';
+    for (const fn of cell.listeners.change ?? []) fn();
+    const text = document.getElementById('field-readout').children.map((node) => node.textContent).join(' ');
+    assert.match(text, /choose a listed cell size/);
+    assert.equal(cell.value, '1');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    dom.restore();
+  }
+});
 
 test('a GPU record waits for the backend switch and matches the CPU impulse', async () => {
   const dom = installFieldDom();

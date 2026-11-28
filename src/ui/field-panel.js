@@ -4,6 +4,7 @@ import { gpuBufferGate } from './params.js';
 import {
   CELL_SIZES,
   GPR_MATERIALS,
+  cellSizeById,
   PROBE_COLORS,
   addProbe,
   cellFromOffset,
@@ -152,7 +153,7 @@ export function mountField(doc, bus, params = {}) {
       ['Last action', message, 'The most recent event, such as running, paused, grid rebuilt or an input error.'],
       ['Grid size', `${scene.nx}x${scene.ny} cells, ${formatCellSize(scene.dx)} each`, 'Number of cells across and down, and the width of one cell. Changing the cell size keeps the stability ratio the same.'],
       ['Current mode', modeName, 'Which wave model is active. See Electromagnetic mode and Simple wave mode.'],
-      ['Time per step', `dt ${formatDt(grid?.dt)}`, "Simulated time per step, set just under the 2D stability limit. It's about 2.3 nanoseconds here."],
+      ['Time per step', `dt ${formatDt(grid?.dt)}`, 'Simulated time per step, set just under the 2D stability limit. It scales with the cell size.'],
       ['Steps so far', String(steps), 'How many time steps have been simulated since the last reset.'],
       ['Simulation speed', `${rate.toFixed(0)} solver step/s`, 'Time steps per second of time spent inside the solver step, excluding drawing.'],
       ['Screen refresh rate', `${fps.toFixed(0)} frames/s`, 'Picture updates per second on your screen.'],
@@ -590,18 +591,21 @@ export function mountField(doc, bus, params = {}) {
     const rect = rectFromCells(drag.a, drag.b);
     const toolName = drag.tool;
     drag = null;
-    scene.epsR = Number(epsInput.value);
-    scene.sigma = Number(sigmaInput.value);
-    scene.materials.push(materialFromRect(
+    const drawnMat = materialFromRect(
       rect,
       toolName,
-      scene.epsR,
-      toolName === 'metal' ? 0 : scene.sigma,
+      epsInput.value,
+      toolName === 'metal' ? 0 : sigmaInput.value,
       toolName === 'metal' ? 'metal' : scene.materialLabel,
-    ));
+    );
+    scene.epsR = drawnMat.epsR;
+    scene.sigma = drawnMat.sigma;
+    epsInput.value = String(drawnMat.epsR);
+    sigmaInput.value = String(drawnMat.sigma);
+    scene.materials.push(drawnMat);
     const drawn = toolName === 'metal'
       ? 'metal wall'
-      : `insulator slow-down ${scene.epsR}, loss ${scene.sigma} S/m`;
+      : `material block slow-down ${drawnMat.epsR}, loss ${drawnMat.sigma} S/m`;
     await commitGeometry(drawn);
   });
 
@@ -651,21 +655,20 @@ export function mountField(doc, bus, params = {}) {
     scene.materialLabel = picked.label;
     epsInput.value = String(picked.epsR);
     sigmaInput.value = String(picked.sigma);
-    message = `${picked.label}: slow-down ${picked.epsR}, loss ${picked.sigma} S/m. Draw an insulator block to place it.`;
+    message = `${picked.label}: slow-down ${picked.epsR}, loss ${picked.sigma} S/m. Draw a material block to place it.`;
     updateReadout();
   });
   cellSize.addEventListener('change', () => {
-    const picked = CELL_SIZES.find((item) => item.id === cellSize.value);
-    const dx = picked ? picked.dx : Number(cellSize.value);
-    if (!(dx > 0)) {
-      cellSize.value = CELL_SIZES.find((item) => item.dx === scene.dx)?.id || '1';
-      message = 'cell size must be positive';
+    const picked = cellSizeById(cellSize.value);
+    if (!picked) {
+      cellSize.value = cellSizeById(String(scene.dx))?.id || '1';
+      message = 'choose a listed cell size';
       updateReadout();
       return;
     }
-    scene.dx = dx;
-    scene.dy = dx;
-    message = `Cell size ${formatCellSize(dx)}. The stability ratio is unchanged.`;
+    scene.dx = picked.dx;
+    scene.dy = picked.dx;
+    message = `Cell size ${formatCellSize(picked.dx)}. The stability ratio is unchanged.`;
     rebuild('time');
   });
   must('play').addEventListener('click', () => { play(); });

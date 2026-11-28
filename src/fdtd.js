@@ -7,14 +7,15 @@
  *
  * Boundaries: convolutional PML (Roden & Gedney, Microwave Opt. Technol. Lett.
  * 27, 2000) with κ = 1 and α = 0, cubic grading m = 3, and
- * σ_max/ε0 = 0.8 (m+1) c / (Δ √εr) of the host in that PML slab
- * (gprMax host scaling, with this repo's m = 3). εr = 1 is the vacuum
- * σ_opt: the scale is exactly 1 and those profiles stay byte-identical.
+ * σ_max/ε0 = 0.8 (m+1) c / (Δ √εr) using the smallest εr in that PML slab
+ * (gprMax host scaling, with this repo's m = 3). A uniform host is scaled
+ * in full. A mixed edge keeps the vacuum profile, because the minimum is 1
+ * wherever air is present, so that side is not worse than the unscaled main.
+ * εr = 1 returns the vacuum σ_opt bit for bit.
  * α = 0 keeps the E and H recursions identical (matched σ_m = σ μ/ε).
  * The outermost index is not updated, which terminates the PML on a PEC wall.
- * Material conductivity and epsR stay in the ordinary Ca, Cb update.
- * A uniform host is exact. Mixed εr along one edge uses that slab's average
- * and is otherwise untested.
+ * Material conductivity is stored in S/m. Scalar mode's ε = εr/c², so the
+ * loss factor multiplies σ by μ0 and matches the electromagnetic decay.
  *
  * setMaterial uses inclusive integer cell indices.
  */
@@ -131,29 +132,28 @@ function fillAxis(n, delta, pmlCells, dt, storage, epsLo = 1, epsHi = 1) {
   return { aE, bE, aH, bH, h0, h1, e0, e1 };
 }
 
-function meanEps(grid, i0, i1, j0, j1) {
-  let sum = 0;
-  let count = 0;
+function minEps(grid, i0, i1, j0, j1) {
+  let min = Infinity;
   const { nx, epsR } = grid;
   for (let j = j0; j <= j1; j++) {
     const row = j * nx;
     for (let i = i0; i <= i1; i++) {
       const e = epsR[row + i];
-      sum += e > 0 ? e : 1;
-      count += 1;
+      const host = e > 0 ? e : 1;
+      if (host < min) min = host;
     }
   }
-  return count ? sum / count : 1;
+  return min === Infinity ? 1 : min;
 }
 
 function pmlHostEps(grid) {
   const { nx, ny, pml, periodicY } = grid;
   if (!(pml > 0)) return { xLo: 1, xHi: 1, yLo: 1, yHi: 1 };
   return {
-    xLo: meanEps(grid, 0, pml - 1, 0, ny - 1),
-    xHi: meanEps(grid, nx - pml, nx - 1, 0, ny - 1),
-    yLo: periodicY ? 1 : meanEps(grid, 0, nx - 1, 0, pml - 1),
-    yHi: periodicY ? 1 : meanEps(grid, 0, nx - 1, ny - pml, ny - 1),
+    xLo: minEps(grid, 0, pml - 1, 0, ny - 1),
+    xHi: minEps(grid, nx - pml, nx - 1, 0, ny - 1),
+    yLo: periodicY ? 1 : minEps(grid, 0, nx - 1, 0, pml - 1),
+    yHi: periodicY ? 1 : minEps(grid, 0, nx - 1, ny - pml, ny - 1),
   };
 }
 
@@ -200,7 +200,9 @@ function writeCoeff(grid, id) {
     return;
   }
   const eps = epsOf(grid, grid.epsR[id]);
-  const loss = (grid.sigma[id] * grid.dt) / (2 * eps);
+  // σ is S/m. Scalar ε = εr/c², and ε0 c² = 1/μ0, so σ μ0 gives the same L.
+  const sigma = grid.mode === "tmz" ? grid.sigma[id] : grid.sigma[id] * MU0;
+  const loss = (sigma * grid.dt) / (2 * eps);
   const den = 1 + loss;
   grid.ca[id] = (1 - loss) / den;
   grid.cb[id] = grid.dt / eps / den;

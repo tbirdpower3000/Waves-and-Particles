@@ -121,7 +121,7 @@ try {
   if (gpu.fallbackReason) console.log("GPU auto-fallback: " + gpu.fallbackReason);
   function makeLossy() {
     const g = createGrid({ nx: 48, ny: 32, dx: 1, dy: 1, mode: "tmz", pml: 8 });
-    setMaterial(g, { x0: 18, y0: 6, x1: 36, y1: 26, epsR: 4, sigma: 0.01 });
+    setMaterial(g, { x0: 18, y0: 6, x1: 36, y1: 26, epsR: 4, sigma: 0.05 });
     const f0 = C0 / 20;
     addSource(g, { i: 12, j: 16, kind: "gaussian", f0, t0: 1.2 / f0, spread: 0.5 / f0, amp: 1 });
     return g;
@@ -133,6 +133,10 @@ try {
   const lossField = await gpuLoss.readField();
   const lossMetrics = metrics(cpuLoss.field, lossField);
   gpuLoss.destroy();
+  const lossless = makeLossy();
+  setMaterial(lossless, { x0: 18, y0: 6, x1: 36, y1: 26, epsR: 4, sigma: 0 });
+  step(lossless, 500);
+  const lossContrast = metrics(lossless.field, cpuLoss.field).relL2;
   window.__RESULT = {
     absent: false,
     software,
@@ -142,7 +146,7 @@ try {
     adapter,
     fallbackReason: gpu.fallbackReason || "",
     rows,
-    lossy: { n: 500, relL2: lossMetrics.relL2, maxOverPeak: lossMetrics.maxOverPeak },
+    lossy: { n: 500, relL2: lossMetrics.relL2, maxOverPeak: lossMetrics.maxOverPeak, contrast: lossContrast },
     probeSamples: gpuProbe.length,
     probeRel: Math.sqrt(pnum / Math.max(pden, 1e-300)),
     perf,
@@ -508,8 +512,9 @@ test("A7 GPU vs CPU rel L2 < 1e-3 after 500 steps", async (t) => {
   assert.ok(result.probeSamples === 2000, `probe samples ${result.probeSamples}`);
   assert.ok(result.probeRel < 1e-3, `probe rel L2 ${result.probeRel}`);
   assert.ok(result.lossy && Number.isFinite(result.lossy.relL2), "missing lossy slab");
+  assert.ok(result.lossy.contrast > 0.05, `lossy contrast ${result.lossy.contrast}`);
   console.log(
-    `A7 lossy-slab ${result.backend} ${kindLabel} relL2(500)=${result.lossy.relL2.toExponential(3)} max|d|/peak=${result.lossy.maxOverPeak.toExponential(3)}`,
+    `A7 lossy-slab ${result.backend} ${kindLabel} relL2(500)=${result.lossy.relL2.toExponential(3)} max|d|/peak=${result.lossy.maxOverPeak.toExponential(3)} contrast=${result.lossy.contrast.toExponential(3)}`,
   );
   if (!result.hardware && !(result.lossy.relL2 < 1e-3)) {
     console.log(`A7 lossy-slab UNKNOWN: software renderer relL2=${result.lossy.relL2}`);
@@ -561,8 +566,9 @@ test("A7 forced WebGL2 on SwiftShader is software UNKNOWN", async (t) => {
   assert.ok(result.probeSamples === 2000, `probe samples ${result.probeSamples}`);
   assert.ok(result.probeRel < 1e-3, `probe rel L2 ${result.probeRel}`);
   assert.ok(result.lossy && Number.isFinite(result.lossy.relL2), "missing lossy slab");
+  assert.ok(result.lossy.contrast > 0.05, `lossy contrast ${result.lossy.contrast}`);
   console.log(
-    `A7 lossy-slab webgl2 relL2(500)=${result.lossy.relL2.toExponential(3)} max|d|/peak=${result.lossy.maxOverPeak.toExponential(3)}`,
+    `A7 lossy-slab webgl2 relL2(500)=${result.lossy.relL2.toExponential(3)} max|d|/peak=${result.lossy.maxOverPeak.toExponential(3)} contrast=${result.lossy.contrast.toExponential(3)}`,
   );
   if (result.hardware !== true && !(result.lossy.relL2 < 1e-3)) {
     console.log(`A7 lossy-slab UNKNOWN: software renderer relL2=${result.lossy.relL2}`);

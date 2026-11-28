@@ -12,31 +12,36 @@ const EPS0 = 1 / (MU0 * C0 * C0);
 // Sensors & Software, Ground Penetrating Radar Survey Design (1992–1999),
 // Table 1 "Properties of Common Geologic Materials" (K and σ quoted there).
 // https://johnrleeman.com/documents/GPR_survey_design.pdf
-// σ below is the table's mS/m value converted to S/m. A range uses the
-// low-K with low-σ pairing. Where the brief needed one K inside a range,
-// that representative is the one in parentheses.
+// σ is the table value in S/m (mS/m ÷ 1000). A single quoted K is used as-is.
+// A range uses the brief's representative K and the low end of the quoted σ.
 export const GPR_MATERIALS = [
   { id: 'air', label: 'Air', epsR: 1, sigma: 0 }, // K = 1, σ = 0
   { id: 'distilled-water', label: 'Distilled water', epsR: 80, sigma: 0.01e-3 }, // K = 80, σ = 0.01 mS/m
   { id: 'fresh-water', label: 'Fresh water', epsR: 80, sigma: 0.5e-3 }, // K = 80, σ = 0.5 mS/m
   { id: 'sea-water', label: 'Sea water', epsR: 80, sigma: 3 }, // K = 80, σ = 3000 mS/m
-  { id: 'dry-sand', label: 'Dry sand', epsR: 4, sigma: 0.01e-3 }, // K = 3–5 (4), σ = 0.01 mS/m
-  { id: 'saturated-sand', label: 'Saturated sand', epsR: 25, sigma: 0.1e-3 }, // K = 20–30 (25), σ = 0.1–1.0 mS/m, low σ
-  { id: 'limestone', label: 'Limestone', epsR: 6, sigma: 0.5e-3 }, // K = 4–8 (6), σ = 0.5–2 mS/m, low σ
-  { id: 'clay', label: 'Clay', epsR: 5, sigma: 2e-3 }, // K = 5–40, σ = 2–1000 mS/m, low-low, illustrative
-  { id: 'granite', label: 'Granite', epsR: 5, sigma: 0.01e-3 }, // K = 4–6 (5), σ = 0.01–1 mS/m, low σ
-  { id: 'ice', label: 'Ice', epsR: 3.2, sigma: 0.01e-3 }, // K = 3–4 (3.2), σ = 0.01 mS/m
+  { id: 'dry-sand', label: 'Dry sand', epsR: 4, sigma: 0.01e-3 }, // range K = 3–5, representative 4; σ = 0.01 mS/m
+  { id: 'saturated-sand', label: 'Saturated sand', epsR: 25, sigma: 0.1e-3 }, // range K = 20–30, representative 25; σ low end 0.1 mS/m
+  { id: 'limestone', label: 'Limestone', epsR: 6, sigma: 0.5e-3 }, // range K = 4–8, representative 6; σ low end 0.5 mS/m
+  { id: 'clay', label: 'Clay', epsR: 5, sigma: 2e-3 }, // range K = 5–40 and σ = 2–1000 mS/m; low end, illustrative
+  { id: 'granite', label: 'Granite', epsR: 5, sigma: 0.01e-3 }, // range K = 4–6, representative 5; σ low end 0.01 mS/m
+  { id: 'ice', label: 'Ice', epsR: 3.2, sigma: 0.01e-3 }, // range K = 3–4, representative 3.2; σ = 0.01 mS/m
 ];
 
-// Cell sizes for 20 cells per in-medium wavelength (media brief §3.4).
+// dx values from the media brief §3.4 (20 cells per in-medium wavelength at
+// the named GPR frequency). The running tone is c / (cells per vacuum
+// wavelength × dx), which at the default 24 cells is the frequency in the label.
 // dt scales with dx, so the Courant number S = c dt/dx stays 0.99/sqrt(2).
 export const CELL_SIZES = [
-  { id: '1', label: '1 m lab default', dx: 1 },
-  { id: '0.0375', label: '3.75 cm dry sand, 200 MHz', dx: 0.0375 },
-  { id: '0.0075', label: '0.75 cm dry sand, 1 GHz', dx: 0.0075 },
-  { id: '0.003', label: '0.30 cm wet sand, 1 GHz', dx: 0.003 },
-  { id: '0.0017', label: '0.17 cm water, 1 GHz', dx: 0.0017 },
+  { id: '1', label: '1 m (12.5 MHz at 24 cells)', dx: 1 },
+  { id: '0.0375', label: '3.75 cm (333 MHz at 24 cells)', dx: 0.0375 },
+  { id: '0.0075', label: '0.75 cm (1.67 GHz at 24 cells)', dx: 0.0075 },
+  { id: '0.003', label: '0.30 cm (4.16 GHz at 24 cells)', dx: 0.003 },
+  { id: '0.0017', label: '0.17 cm (7.35 GHz at 24 cells)', dx: 0.0017 },
 ];
+
+export function cellSizeById(id) {
+  return CELL_SIZES.find((item) => item.id === id) || null;
+}
 
 export function createScene(params = {}) {
   return {
@@ -95,8 +100,9 @@ export function mediaAdvisory(scene) {
   const nIn = perVac / Math.sqrt(densest.epsR);
   if (nIn < 10) {
     const name = densest.label || 'the slowest material';
+    const shown = nIn >= 9.95 ? nIn.toFixed(2) : nIn.toFixed(1);
     parts.push(
-      `Coarse grid: ${name} is only ${nIn.toFixed(1)} cells per wavelength. Use 10 or more so the wave keeps its shape.`,
+      `Coarse grid: ${name} is only ${shown} cells per wavelength. Use 10 or more so the wave keeps its shape.`,
     );
   }
   const omega = (2 * Math.PI * C0) / (perVac * dx);
@@ -142,16 +148,20 @@ export function rectFromCells(a, b) {
   };
 }
 
+function clampNumber(value, lo, hi, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(hi, Math.max(lo, n));
+}
+
 export function materialFromRect(rect, tool, epsR, sigma = 0, label = '') {
   if (tool === 'metal') {
     return { ...rect, epsR: 1, sigma: 0, pec: true, label: 'metal' };
   }
-  const eps = Number(epsR);
-  const loss = Number(sigma);
   return {
     ...rect,
-    epsR: Number.isFinite(eps) ? eps : 4,
-    sigma: Number.isFinite(loss) && loss >= 0 ? loss : 0,
+    epsR: clampNumber(epsR, 1, 80, 4),
+    sigma: clampNumber(sigma, 0, 1e8, 0),
     pec: false,
     label: label || '',
   };
