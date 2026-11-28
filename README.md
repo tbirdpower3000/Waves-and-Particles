@@ -6,18 +6,24 @@
 
 A browser GPU lab for 2D FDTD EM/RF and scalar waves, channel impulse responses, and an RF signal chain (BPSK/QPSK/chirp, AWGN, BER, spectrum).
 
-## What it's for
+## Uses and limitations
 
-Waves-and-Particles is a teaching and research sandbox for peaceful science. You can use it to:
+**What you can use it for**
 
 - **Learn physics:** watch electromagnetic waves reflect, refract, interfere and diffract, and see quantum wave packets tunnel and split in a double slit.
-- **Explore the ground:** model how ground-penetrating radar sees soil layers, water tables, buried pipes and archaeological sites, without digging.
+- **Explore the ground:** model how ground-penetrating radar sees soil layers, water tables, buried pipes and archaeological sites.
 - **Study materials:** compare how waves slow, bend and fade in sand, rock, water and metal.
 - **Design for quieter spaces:** test sound barriers and noise cancellation for rooms and data centers.
-- **Learn wireless basics:** see why signals fade, reflect and lose data, and how engineers measure link quality.
+- **Learn wireless basics:** see why signals fade, reflect and lose data, and how link quality is measured.
 - **Check numerical methods:** compare simulation results against textbook formulas, with the error shown.
 
-It's built for classrooms, students and curious builders. It isn't a design tool for targeting or weapons systems.
+**Limitations**
+
+- **2D only:** fields are simulated on a flat grid, so real 3D spreading and geometry are approximated.
+- **Grid resolution:** accuracy drops below about 10 cells per wavelength in the densest material; the app warns when that happens.
+- **Edge absorbers:** reflection numbers are measured for waves hitting the edges head-on; angled hits are not yet characterized.
+- **GPU results:** GPU paths are tested on a software renderer in CI; real-GPU accuracy and speed are not yet verified.
+- **Teaching tool:** results are for learning and exploration, not certified engineering or safety decisions.
 
 Open `index.html` over HTTP. Paths are relative to the repo root, which is how GitHub Pages serves this folder. WebGPU is needed for the GPU path, with a CPU fallback.
 
