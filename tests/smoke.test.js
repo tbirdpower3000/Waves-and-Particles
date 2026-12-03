@@ -420,7 +420,7 @@ test('README lists every test file and CI runs node --test on Node 20 and 22', (
   assert.ok(statSync(join(root, 'tests/signal.test.js')).isFile());
   assert.match(readme, /python3 -m http\.server 8000/);
   assert.match(readme, /http:\/\/localhost:8000/);
-  assert.match(readme, /no license yet/);
+  assert.match(readme, /This project is MIT-licensed\. See \[LICENSE\]\(LICENSE\)\./);
   assert.match(readme, /https:\/\/tbirdpower3000\.github\.io\/Waves-and-Particles\//);
   assert.match(readme, /2406 errors \(BER 2\.406e-3\)/);
   assert.match(readme, /2\.3883e-3/);

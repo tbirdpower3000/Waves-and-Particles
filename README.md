@@ -51,4 +51,6 @@ GPR mode (layered soil, buried target, B-scan radargram, benchmarked against gpr
 
 `tests/dev-mocks.js` is a throwaway stand-in for the smoke tests. The page does not import it. The on-page BER preview uses 8192 bits and prints `< 1/N` when that run sees no errors. The 1e6-bit gate is `tests/signal.test.js`. A9 lives in [docs/fdtd-perf.md](docs/fdtd-perf.md).
 
-no license yet
+## License
+
+This project is MIT-licensed. See [LICENSE](LICENSE).

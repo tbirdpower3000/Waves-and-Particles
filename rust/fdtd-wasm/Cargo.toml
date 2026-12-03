@@ -3,7 +3,7 @@ name = "fdtd-wasm"
 version = "0.1.0"
 edition = "2021"
 description = "2D TMz and scalar FDTD, same update as src/fdtd.js, compiled to WebAssembly."
-license = "UNLICENSED"
+license = "MIT"
 publish = false
 
 [lib]
