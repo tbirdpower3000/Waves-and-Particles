@@ -2,7 +2,7 @@
 
 - Repo: https://github.com/tbirdpower3000/Waves-and-Particles (public, empty, main, created 2026-11-21)
 - Owner: Code Lab (delivery). Builder: one Cursor cloud agent. Checker: Quality Control.
-- Approver: Brian (launch, spend, merge, publish).
+- Approver: the owner (launch, spend, merge, publish).
 
 ## Scope (MVP)
 Single `index.html` (no build step), WebGPU compute with WebGL2 fallback, plus `tests/` run by Node in CI.
@@ -29,7 +29,7 @@ A10 CI: GitHub Actions runs `node tests/*.test.js` on every PR; README lists eve
 - Not allowed: merge, Pages publish, visibility change, new repos, secrets, purchases, other repos.
 
 ## Budget
-One cloud agent run, Brian sets cap before launch. Max 2 repair cycles after QC.
+One cloud agent run, the owner sets the cap before launch. Max 2 repair cycles after QC.
 
 ## Handoff
-Builder returns: PR URL, head SHA, actual test output. Code Lab -> QC REPORT BACK on that SHA. Brian accepts/merges.
+Builder returns: PR URL, head SHA, actual test output. Code Lab -> QC REPORT BACK on that SHA. The owner accepts/merges.
