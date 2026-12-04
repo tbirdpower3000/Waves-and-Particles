@@ -449,12 +449,39 @@ export function createWebGL2Stepper(grid) {
     }
   }
 
+  const pmlProfiles = [
+    { tex: aEx, cpu: f32(grid.aEx), key: "aEx" },
+    { tex: bEx, cpu: f32(grid.bEx), key: "bEx" },
+    { tex: aEy, cpu: f32(grid.aEy), key: "aEy" },
+    { tex: bEy, cpu: f32(grid.bEy), key: "bEy" },
+    { tex: aHx, cpu: f32(grid.aHx), key: "aHx" },
+    { tex: bHx, cpu: f32(grid.bHx), key: "bHx" },
+    { tex: aHy, cpu: f32(grid.aHy), key: "aHy" },
+    { tex: bHy, cpu: f32(grid.bHy), key: "bHy" },
+  ];
+
   function syncMaterials(next = grid) {
     const bits = new Float32Array(1);
     const asF32 = (value) => {
       bits[0] = value;
       return bits[0];
     };
+    for (const profile of pmlProfiles) {
+      const src = next[profile.key];
+      if (!src || src.length !== profile.cpu.length) continue;
+      let dirty = false;
+      for (let i = 0; i < src.length; i++) {
+        if (profile.cpu[i] !== asF32(src[i])) {
+          dirty = true;
+          break;
+        }
+      }
+      if (!dirty) continue;
+      for (let i = 0; i < src.length; i++) profile.cpu[i] = asF32(src[i]);
+      gl.bindTexture(gl.TEXTURE_2D, profile.tex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, profile.cpu.length, 1, gl.RED, gl.FLOAT, profile.cpu);
+      materialBytesUploaded += profile.cpu.byteLength;
+    }
     const changed = [];
     for (let id = 0; id < n; id++) {
       const flag = next.pec[id] ? 1 : 0;
@@ -671,6 +698,18 @@ export function createWebGL2Stepper(grid) {
     kick,
     idle,
     syncMaterials,
+    readPml() {
+      const profile = pmlProfiles[0];
+      const fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, profile.tex, 0);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      const out = new Float32Array(profile.cpu.length);
+      gl.readPixels(0, 0, profile.cpu.length, 1, gl.RED, gl.FLOAT, out);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fb);
+      return out;
+    },
     createView,
     readField,
     readProbes: () => probes.map((p) => ({ i: p.i, j: p.j, samples: p.samples })),

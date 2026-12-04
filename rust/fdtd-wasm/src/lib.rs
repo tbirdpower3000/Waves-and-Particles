@@ -25,16 +25,25 @@ pub fn courant_dt(dx: f64, dy: f64, c: Option<f64>, safety: Option<f64>) -> Resu
     Ok(safety / (c * (1.0 / (dx * dx) + 1.0 / (dy * dy)).sqrt()))
 }
 
-fn sigma_norm_max(delta: f64) -> f64 {
-    (0.8 * (PML_M as f64 + 1.0) * C0) / delta
+fn sigma_norm_max(delta: f64, eps_r: f64) -> f64 {
+    // σ/ε0 = 0.8 (m+1) c / (Δ √εr). eps_r == 1 is the vacuum value, bit-for-bit.
+    let base = (0.8 * (PML_M as f64 + 1.0) * C0) / delta;
+    if eps_r == 1.0 {
+        return base;
+    }
+    let host = if eps_r > 0.0 { eps_r } else { 1.0 };
+    base / host.sqrt()
 }
 
-fn sigma_at(x: f64, length: f64, thickness: f64, peak: f64) -> f64 {
+fn sigma_at(x: f64, length: f64, thickness: f64, peak_lo: f64, peak_hi: f64) -> f64 {
     let mut depth = 0.0;
+    let mut peak = peak_lo;
     if x < thickness {
         depth = thickness - x;
+        peak = peak_lo;
     } else if x > length - thickness {
         depth = x - (length - thickness);
+        peak = peak_hi;
     }
     if depth <= 0.0 || thickness <= 0.0 {
         return 0.0;
@@ -62,22 +71,25 @@ struct Axis {
     e1: isize,
 }
 
-fn fill_axis(n: usize, delta: f64, pml_cells: usize, dt: f64) -> Axis {
+fn fill_axis(n: usize, delta: f64, pml_cells: usize, dt: f64, eps_lo: f64, eps_hi: f64) -> Axis {
     let thickness = pml_cells as f64 * delta;
     let length = n as f64 * delta;
-    let peak = sigma_norm_max(delta);
+    let peak_lo = sigma_norm_max(delta, eps_lo);
+    let peak_hi = sigma_norm_max(delta, eps_hi);
     let mut a_e = vec![0.0; n];
     let mut b_e = vec![0.0; n];
     let nh = n.saturating_sub(1);
     let mut a_h = vec![0.0; nh];
     let mut b_h = vec![0.0; nh];
     for i in 0..n {
-        let (a, b) = ab_of(sigma_at((i as f64 + 0.5) * delta, length, thickness, peak), dt);
+        let sample = sigma_at((i as f64 + 0.5) * delta, length, thickness, peak_lo, peak_hi);
+        let (a, b) = ab_of(sample, dt);
         a_e[i] = a;
         b_e[i] = b;
     }
     for i in 0..nh {
-        let (a, b) = ab_of(sigma_at((i as f64 + 1.0) * delta, length, thickness, peak), dt);
+        let sample = sigma_at((i as f64 + 1.0) * delta, length, thickness, peak_lo, peak_hi);
+        let (a, b) = ab_of(sample, dt);
         a_h[i] = a;
         b_h[i] = b;
     }
@@ -165,6 +177,10 @@ struct Grid {
     pec_list: Vec<usize>,
     time: f64,
     steps: u32,
+    pml_x_lo: f64,
+    pml_x_hi: f64,
+    pml_y_lo: f64,
+    pml_y_hi: f64,
 }
 
 impl Grid {
@@ -179,7 +195,9 @@ impl Grid {
             return;
         }
         let eps = self.eps_of(self.eps_r[id]);
-        let loss = (self.sigma[id] * self.dt) / (2.0 * eps);
+        // σ is S/m. Scalar ε = εr/c², and ε0 c² = 1/μ0, so σ*μ0 gives the same L.
+        let sigma = if self.mode_tmz { self.sigma[id] } else { self.sigma[id] * MU0 };
+        let loss = (sigma * self.dt) / (2.0 * eps);
         let den = 1.0 + loss;
         self.ca[id] = (1.0 - loss) / den;
         self.cb[id] = self.dt / eps / den;
@@ -192,6 +210,68 @@ impl Grid {
                 self.pec_list.push(id);
             }
         }
+    }
+
+    fn min_eps(&self, i0: usize, i1: usize, j0: usize, j1: usize) -> f64 {
+        let mut min = f64::INFINITY;
+        for j in j0..=j1 {
+            for i in i0..=i1 {
+                let e = self.eps_r[j * self.nx + i];
+                let host = if e > 0.0 { e } else { 1.0 };
+                if host < min {
+                    min = host;
+                }
+            }
+        }
+        if min.is_finite() { min } else { 1.0 }
+    }
+
+    fn host_eps(&self) -> (f64, f64, f64, f64) {
+        if self.pml == 0 {
+            return (1.0, 1.0, 1.0, 1.0);
+        }
+        let x_lo = self.min_eps(0, self.pml - 1, 0, self.ny - 1);
+        let x_hi = self.min_eps(self.nx - self.pml, self.nx - 1, 0, self.ny - 1);
+        if self.periodic_y {
+            return (x_lo, x_hi, 1.0, 1.0);
+        }
+        let y_lo = self.min_eps(0, self.nx - 1, 0, self.pml - 1);
+        let y_hi = self.min_eps(0, self.nx - 1, self.ny - self.pml, self.ny - 1);
+        (x_lo, x_hi, y_lo, y_hi)
+    }
+
+    fn install_pml(&mut self, x_lo: f64, x_hi: f64, y_lo: f64, y_hi: f64) {
+        let x = fill_axis(self.nx, self.dx, self.pml, self.dt, x_lo, x_hi);
+        let y_pml = if self.periodic_y { 0 } else { self.pml };
+        let y = fill_axis(self.ny, self.dy, y_pml, self.dt, y_lo, y_hi);
+        self.hy0 = x.h0;
+        self.hy1 = x.h1;
+        self.hx0 = y.h0;
+        self.hx1 = y.h1;
+        self.i_int0 = 1.max(x.e0 as isize);
+        self.i_int1 = (self.nx as isize - 2).min(x.e1);
+        self.j_int0 = 1.max(y.e0 as isize);
+        self.j_int1 = (self.ny as isize - 2).min(y.e1);
+        self.a_ex = x.a_e;
+        self.b_ex = x.b_e;
+        self.a_hx = x.a_h;
+        self.b_hx = x.b_h;
+        self.a_ey = y.a_e;
+        self.b_ey = y.b_e;
+        self.a_hy = y.a_h;
+        self.b_hy = y.b_h;
+        self.pml_x_lo = x_lo;
+        self.pml_x_hi = x_hi;
+        self.pml_y_lo = y_lo;
+        self.pml_y_hi = y_hi;
+    }
+
+    fn refresh_pml(&mut self) {
+        let (x_lo, x_hi, y_lo, y_hi) = self.host_eps();
+        if x_lo == self.pml_x_lo && x_hi == self.pml_x_hi && y_lo == self.pml_y_lo && y_hi == self.pml_y_hi {
+            return;
+        }
+        self.install_pml(x_lo, x_hi, y_lo, y_hi);
     }
 
     fn sample_source(src: &Source, t: f64) -> f64 {
@@ -493,6 +573,9 @@ impl WasmGrid {
         if pec.is_some() {
             self.grid.rebuild_pec_list();
         }
+        if eps_r.is_some() {
+            self.grid.refresh_pml();
+        }
     }
     pub fn add_source(
         &mut self,
@@ -592,8 +675,8 @@ pub fn create_grid(
     }
     let dt = courant_dt(dx, dy, None, None)?;
     let n = cells;
-    let x_axis = fill_axis(nx, dx, pml_cells, dt);
-    let y_axis = fill_axis(ny, dy, if periodic_y { 0 } else { pml_cells }, dt);
+    let x_axis = fill_axis(nx, dx, pml_cells, dt, 1.0, 1.0);
+    let y_axis = fill_axis(ny, dy, if periodic_y { 0 } else { pml_cells }, dt, 1.0, 1.0);
     let mu = if mode_tmz { MU0 } else { 1.0 };
     let eps_base = if mode_tmz { EPS0 } else { 1.0 / (C0 * C0) };
     let mut grid = Grid {
@@ -643,6 +726,10 @@ pub fn create_grid(
         pec_list: Vec::new(),
         time: 0.0,
         steps: 0,
+        pml_x_lo: 1.0,
+        pml_x_hi: 1.0,
+        pml_y_lo: 1.0,
+        pml_y_hi: 1.0,
     };
     for id in 0..n {
         grid.write_coeff(id);

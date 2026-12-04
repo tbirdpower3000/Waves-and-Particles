@@ -295,6 +295,7 @@ export async function createWebGPUStepper(grid) {
   const { nx, ny } = grid;
   const n = nx * ny;
   const pmlPack = packPml(grid);
+  const pmlMirror = pmlPack.data.slice();
   const params = new ArrayBuffer(64);
   const u32 = new Uint32Array(params);
   const i32 = new Int32Array(params);
@@ -442,7 +443,20 @@ export async function createWebGPUStepper(grid) {
     }
   }
 
+  function syncPml(next) {
+    const packed = packPml(next).data;
+    if (packed.length !== pmlMirror.length) return;
+    for (let i = 0; i < packed.length; i++) {
+      if (packed[i] === pmlMirror[i]) continue;
+      pmlMirror.set(packed);
+      device.queue.writeBuffer(buffers[7], 0, pmlMirror);
+      materialBytesUploaded += pmlMirror.byteLength;
+      return;
+    }
+  }
+
   function syncMaterials(next = grid) {
+    syncPml(next);
     const changed = [];
     const bits = new Float32Array(1);
     const asF32 = (value) => {
@@ -860,6 +874,22 @@ export async function createWebGPUStepper(grid) {
     kick,
     idle,
     syncMaterials,
+    async readPml() {
+      await idle();
+      const bytes = pmlMirror.byteLength;
+      const staging = device.createBuffer({
+        size: Math.max(16, bytes + ((16 - (bytes % 16)) % 16)),
+        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+      });
+      const encoder = device.createCommandEncoder();
+      encoder.copyBufferToBuffer(buffers[7], 0, staging, 0, bytes);
+      device.queue.submit([encoder.finish()]);
+      await staging.mapAsync(GPUMapMode.READ);
+      const out = new Float32Array(staging.getMappedRange().slice(0, bytes));
+      staging.unmap();
+      staging.destroy();
+      return out;
+    },
     createView,
     readField: () => idle().then(() => readFieldBuffer()),
     readProbes: () => probes.map((p) => ({ i: p.i, j: p.j, samples: p.samples })),

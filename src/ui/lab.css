@@ -89,6 +89,19 @@ main {
 }
 
 #panel-field { box-shadow: inset 0 2px 0 var(--teal); grid-template-rows: auto auto auto auto minmax(0, 1fr) auto; }
+#panel-field .glance { margin: 0 8px 0; }
+#panel-field .toolbar { gap: 2px; padding-bottom: 2px; }
+#panel-field .toolbar button,
+#panel-field .toolbar select,
+#panel-field .toolbar input[type="number"] { min-height: 20px; padding: 0 5px; }
+.media-line {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.media-line select { max-width: 11rem; }
 #panel-channel { box-shadow: inset 0 2px 0 var(--amber); grid-template-rows: auto auto auto auto minmax(0, 1fr); }
 #panel-signal { box-shadow: inset 0 2px 0 var(--violet); grid-template-rows: auto auto auto auto minmax(0, 1fr); }
 
@@ -184,7 +197,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   outline-offset: 1px;
 }
 
-label.eps, label.seed, label.scheme, label.channel {
+label.eps, label.loss, label.material, label.cell, label.freq, label.preset, label.seed, label.scheme, label.channel {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -193,6 +206,18 @@ label.eps, label.seed, label.scheme, label.channel {
 
 input[type="number"] { width: 72px; }
 #eps-r { width: 52px; }
+#sigma { width: 72px; }
+
+#media-warning {
+  margin: 0;
+  padding: 0 8px 4px;
+  color: #ffd38a;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+#media-warning:empty { display: none; }
 
 .stage, .plot-canvas, .probe-plot { position: relative; min-height: 0; min-width: 0; }
 

@@ -26,7 +26,7 @@ python3 -m http.server 8000
 | BPSK, identity channel, Eb/N0 = 6 dB, 1e6 bits | 2406 errors (BER 2.406e-3) | 2.3883e-3 |
 | Courant time step | S=0.700036 | S <= 1/sqrt(2); dt = 0.99/(c sqrt(1/dx^2 + 1/dy^2)) |
 | Free-space spreading | 0.28% | within 5% of r^-1/2, r=50 to 200 |
-| PEC wall, normal incidence | \|R\|=0.999999 | 1 within 2% |
+| PEC wall, normal incidence | \|R\|=0.999999 | 1 within 1e-3 |
 | PML boundary | 2.058e-9 | reflected energy under 1% (-20 dB) |
 | Dielectric slab, eps_r = 4 | \|R\|=0.335932 | 1/3 within 3% |
 | GPU field vs CPU (A7) | UNKNOWN on SwiftShader | rel L2 under 1e-3 after 500 steps on hardware |
@@ -38,7 +38,7 @@ The 1e6-bit count is the measured BPSK run from the merged signal chain (seed 20
 
 Run that from the repo root with Node 20 or Node 22. `npm test` is the same command. Do not pass a directory: `node --test tests/` fails on Node 21 and newer because the runner treats the directory as a file. `node tests/*.test.js` without `--test` executes only the first file. GitHub Actions runs `node --test` on Node 20 and Node 22 for pull requests and for pushes to `main`, then a headless Chromium job at 1100×800.
 
-- `tests/fdtd.test.js` checks the CPU reference: Courant dt, cylindrical spreading, PEC reflection, PML energy, and the εr=4 Fresnel reflection.
+- `tests/fdtd.test.js` checks the CPU reference: Courant dt, cylindrical spreading, PEC reflection within 1e-3, PML energy, the εr=4 Fresnel reflection, lossy attenuation, conductor phase, host-scaled CPML at or below −85 dB, mixed-host edges, and simple-wave conductivity.
 - `tests/fdtd-gpu.test.js` checks A7, GPU field against the CPU reference. It is UNKNOWN when only SwiftShader is available.
 - `tests/rng.test.js` checks the seeded generator: uniform in (0, 1), normal mean and variance, and the brief's splitmix32 and sfc32 vectors.
 - `tests/signal.test.js` checks modulation, convolution, AWGN scaling, demodulation on the channel cursor, BER including the 1e6-bit BPSK case, the FFT, and the chirp.
