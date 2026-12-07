@@ -7,10 +7,15 @@
  *
  * Boundaries: convolutional PML (Roden & Gedney, Microwave Opt. Technol. Lett.
  * 27, 2000) with κ = 1 and α = 0, cubic grading m = 3, and
- * σ_max = 0.8 (m+1) / (η Δ). α = 0 keeps the E and H recursions identical
- * (matched σ_m = σ μ/ε). The outermost index is not updated, which terminates
- * the PML on a PEC wall. Conductivity and epsR stay in the ordinary Ca, Cb
- * update, so the stretch does not depend on the host medium.
+ * σ_max/ε0 = 0.8 (m+1) c / (Δ √εr) using the smallest εr in that PML slab
+ * (gprMax host scaling, with this repo's m = 3). A uniform host is scaled
+ * in full. A mixed edge keeps the vacuum profile, because the minimum is 1
+ * wherever air is present, so that side is not worse than the unscaled main.
+ * εr = 1 returns the vacuum σ_opt bit for bit.
+ * α = 0 keeps the E and H recursions identical (matched σ_m = σ μ/ε).
+ * The outermost index is not updated, which terminates the PML on a PEC wall.
+ * Material conductivity is stored in S/m. Scalar mode's ε = εr/c², so the
+ * loss factor multiplies σ by μ0 and matches the electromagnetic decay.
  *
  * setMaterial uses inclusive integer cell indices.
  */
@@ -66,15 +71,25 @@ export function accumulateSource(src, t) {
   return src.acc;
 }
 
-function sigmaNormMax(delta) {
-  // σ/ε0 = 0.8 (m+1) c / Δ, from σ_max = 0.8 (m+1) / (η0 Δ) and η0 ε0 c = 1.
-  return (0.8 * (PML_M + 1) * C0) / delta;
+function sigmaNormMax(delta, epsR) {
+  // σ/ε0 = 0.8 (m+1) c / (Δ √εr), from σ_max = 0.8 (m+1) / (η0 Δ √εr)
+  // and η0 ε0 c = 1. epsR === 1 returns the vacuum value bit-for-bit.
+  const base = (0.8 * (PML_M + 1) * C0) / delta;
+  if (epsR === 1) return base;
+  const host = epsR > 0 ? epsR : 1;
+  return base / Math.sqrt(host);
 }
 
-function sigmaAt(x, length, thickness, peak) {
+function sigmaAt(x, length, thickness, peakLo, peakHi) {
   let depth = 0;
-  if (x < thickness) depth = thickness - x;
-  else if (x > length - thickness) depth = x - (length - thickness);
+  let peak = peakLo;
+  if (x < thickness) {
+    depth = thickness - x;
+    peak = peakLo;
+  } else if (x > length - thickness) {
+    depth = x - (length - thickness);
+    peak = peakHi;
+  }
   if (depth <= 0 || thickness <= 0) return 0;
   const rho = depth / thickness;
   return peak * rho ** PML_M;
@@ -87,21 +102,22 @@ function abOf(sigmaNorm, dt) {
   return [b - 1, b];
 }
 
-function fillAxis(n, delta, pmlCells, dt, storage) {
+function fillAxis(n, delta, pmlCells, dt, storage, epsLo = 1, epsHi = 1) {
   const thickness = pmlCells * delta;
   const length = n * delta;
-  const peak = sigmaNormMax(delta);
+  const peakLo = sigmaNormMax(delta, epsLo);
+  const peakHi = sigmaNormMax(delta, epsHi);
   const aE = zeros(storage, n);
   const bE = zeros(storage, n);
   const aH = zeros(storage, Math.max(0, n - 1));
   const bH = zeros(storage, Math.max(0, n - 1));
   for (let i = 0; i < n; i++) {
-    const [a, b] = abOf(sigmaAt((i + 0.5) * delta, length, thickness, peak), dt);
+    const [a, b] = abOf(sigmaAt((i + 0.5) * delta, length, thickness, peakLo, peakHi), dt);
     aE[i] = a;
     bE[i] = b;
   }
   for (let i = 0; i < n - 1; i++) {
-    const [a, b] = abOf(sigmaAt((i + 1) * delta, length, thickness, peak), dt);
+    const [a, b] = abOf(sigmaAt((i + 1) * delta, length, thickness, peakLo, peakHi), dt);
     aH[i] = a;
     bH[i] = b;
   }
@@ -116,6 +132,63 @@ function fillAxis(n, delta, pmlCells, dt, storage) {
   return { aE, bE, aH, bH, h0, h1, e0, e1 };
 }
 
+function minEps(grid, i0, i1, j0, j1) {
+  let min = Infinity;
+  const { nx, epsR } = grid;
+  for (let j = j0; j <= j1; j++) {
+    const row = j * nx;
+    for (let i = i0; i <= i1; i++) {
+      const e = epsR[row + i];
+      const host = e > 0 ? e : 1;
+      if (host < min) min = host;
+    }
+  }
+  return min === Infinity ? 1 : min;
+}
+
+function pmlHostEps(grid) {
+  const { nx, ny, pml, periodicY } = grid;
+  if (!(pml > 0)) return { xLo: 1, xHi: 1, yLo: 1, yHi: 1 };
+  return {
+    xLo: minEps(grid, 0, pml - 1, 0, ny - 1),
+    xHi: minEps(grid, nx - pml, nx - 1, 0, ny - 1),
+    yLo: periodicY ? 1 : minEps(grid, 0, nx - 1, 0, pml - 1),
+    yHi: periodicY ? 1 : minEps(grid, 0, nx - 1, ny - pml, ny - 1),
+  };
+}
+
+function sameHost(a, b) {
+  return a.xLo === b.xLo && a.xHi === b.xHi && a.yLo === b.yLo && a.yHi === b.yHi;
+}
+
+function installAxes(grid, host) {
+  const xAxis = fillAxis(grid.nx, grid.dx, grid.pml, grid.dt, grid.storage, host.xLo, host.xHi);
+  const yAxis = fillAxis(grid.ny, grid.dy, grid.periodicY ? 0 : grid.pml, grid.dt, grid.storage, host.yLo, host.yHi);
+  grid.aEx = xAxis.aE;
+  grid.bEx = xAxis.bE;
+  grid.aHx = xAxis.aH;
+  grid.bHx = xAxis.bH;
+  grid.hy0 = xAxis.h0;
+  grid.hy1 = xAxis.h1;
+  grid.aEy = yAxis.aE;
+  grid.bEy = yAxis.bE;
+  grid.aHy = yAxis.aH;
+  grid.bHy = yAxis.bH;
+  grid.hx0 = yAxis.h0;
+  grid.hx1 = yAxis.h1;
+  grid.iInt0 = Math.max(1, xAxis.e0);
+  grid.iInt1 = Math.min(grid.nx - 2, xAxis.e1);
+  grid.jInt0 = Math.max(1, yAxis.e0);
+  grid.jInt1 = Math.min(grid.ny - 2, yAxis.e1);
+  grid.pmlHost = host;
+}
+
+function refreshPml(grid) {
+  const host = pmlHostEps(grid);
+  if (grid.pmlHost && sameHost(grid.pmlHost, host)) return;
+  installAxes(grid, host);
+}
+
 function epsOf(grid, epsR) {
   return grid.epsBase * epsR;
 }
@@ -127,7 +200,9 @@ function writeCoeff(grid, id) {
     return;
   }
   const eps = epsOf(grid, grid.epsR[id]);
-  const loss = (grid.sigma[id] * grid.dt) / (2 * eps);
+  // σ is S/m. Scalar ε = εr/c², and ε0 c² = 1/μ0, so σ μ0 gives the same L.
+  const sigma = grid.mode === "tmz" ? grid.sigma[id] : grid.sigma[id] * MU0;
+  const loss = (sigma * grid.dt) / (2 * eps);
   const den = 1 + loss;
   grid.ca[id] = (1 - loss) / den;
   grid.cb[id] = grid.dt / eps / den;
@@ -206,25 +281,8 @@ export function createGrid({
   if (mode === "tmz") grid.Ez = field;
   else grid.u = field;
 
-  const xAxis = fillAxis(nx, dx, pmlCells, dt, storage);
-  const yAxis = fillAxis(ny, dy, periodicY ? 0 : pmlCells, dt, storage);
-  grid.aEx = xAxis.aE;
-  grid.bEx = xAxis.bE;
-  grid.aHx = xAxis.aH;
-  grid.bHx = xAxis.bH;
-  grid.hy0 = xAxis.h0;
-  grid.hy1 = xAxis.h1;
-  grid.aEy = yAxis.aE;
-  grid.bEy = yAxis.bE;
-  grid.aHy = yAxis.aH;
-  grid.bHy = yAxis.bH;
-  grid.hx0 = yAxis.h0;
-  grid.hx1 = yAxis.h1;
-
-  grid.iInt0 = Math.max(1, xAxis.e0);
-  grid.iInt1 = Math.min(nx - 2, xAxis.e1);
-  grid.jInt0 = Math.max(1, yAxis.e0);
-  grid.jInt1 = Math.min(ny - 2, yAxis.e1);
+  // Vacuum host. installAxes with εr = 1 uses the unscaled σ_opt.
+  installAxes(grid, { xLo: 1, xHi: 1, yLo: 1, yHi: 1 });
 
   for (let id = 0; id < n; id++) writeCoeff(grid, id);
   grid.pecList = new Int32Array(0);
@@ -255,6 +313,7 @@ export function setMaterial(grid, { x0, y0, x1, y1, epsR, sigma, pec }) {
     }
   }
   if (setP) rebuildPecList(grid);
+  if (setE) refreshPml(grid);
   return grid;
 }
 

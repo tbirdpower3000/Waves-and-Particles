@@ -60,6 +60,12 @@ Build with Rust 1.83.0 and the wasm-bindgen 0.2.100 musl binary (commit 2405ec2b
 - UI (owner C) MUST always pass offset, nSymbols and pRef through the channel path.
 - Test command: `node --test` from repo root (Node 20+); `package.json` has `"type":"module"`.
 
+## Amendment r1.3 (2026-11-28, Code Lab, PR-M1 repair)
+- `sigma` on a cell is conductivity in S/m in both modes. Scalar mode stores ε = εr/c², so the loss factor uses σ·μ0 and matches the electromagnetic decay per cell. εr = 1 with σ = 0 is unchanged.
+- CPML σ_max is divided by √εr of the smallest εr in that PML slab. A uniform host is scaled. A slab that still contains air keeps the vacuum profile. εr = 1 is the unscaled profile, bit for bit.
+- The material tool accepts conductivity, ground-material presets, and a listed cell size. Cell size changes dx and dy only. The Courant number is unchanged. A warning is shown when the densest drawn material has under 10 cells per wavelength, or a lossy block's skin depth is under 2 cells.
+- `setMaterial` may rebuild the PML profiles. GPU `syncMaterials` re-uploads those profiles into the existing PML buffer or textures. No new buffer and no shader change.
+
 ## Amendment r1.2 (2026-11-22, Code Lab)
 - Owner C also owns `package-lock.json` and `tests/dev-mocks.js`.
 - Owner C may edit `docs/CONTRACT.md` only for amendments Code Lab names.

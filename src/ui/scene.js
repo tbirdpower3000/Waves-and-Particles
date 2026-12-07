@@ -2,6 +2,50 @@ import { gpuBufferGate } from './params.js';
 
 export const PROBE_CAP = 4;
 export const PROBE_COLORS = ['#2ee6c7', '#ffb020', '#8b7cff', '#ff5d6c'];
+// 96 vacuum cells is enough for εr = 80 to reach 10 cells per in-medium wavelength
+// (10 × √80 ≈ 89.4). The old cap of 64 left water stuck at about 7.2.
+export const CELLS_PER_WAVE_MIN = 8;
+export const CELLS_PER_WAVE_MAX = 96;
+
+// Same SI constants as src/fdtd.js. The warning uses them only to turn a
+// drawn conductivity into a skin depth in cells.
+const C0 = 299792458;
+const MU0 = 4e-7 * Math.PI;
+const EPS0 = 1 / (MU0 * C0 * C0);
+
+// Sensors & Software, Ground Penetrating Radar Survey Design (1992–1999),
+// Table 1 "Properties of Common Geologic Materials" (K and σ quoted there).
+// https://johnrleeman.com/documents/GPR_survey_design.pdf
+// σ is the table value in S/m (mS/m ÷ 1000). A single quoted K is used as-is.
+// A range uses the brief's representative K and the low end of the quoted σ.
+export const GPR_MATERIALS = [
+  { id: 'air', label: 'Air', epsR: 1, sigma: 0 }, // K = 1, σ = 0
+  { id: 'distilled-water', label: 'Distilled water', epsR: 80, sigma: 0.01e-3 }, // K = 80, σ = 0.01 mS/m
+  { id: 'fresh-water', label: 'Fresh water', epsR: 80, sigma: 0.5e-3 }, // K = 80, σ = 0.5 mS/m
+  { id: 'sea-water', label: 'Sea water', epsR: 80, sigma: 3 }, // K = 80, σ = 3000 mS/m
+  { id: 'dry-sand', label: 'Dry sand', epsR: 4, sigma: 0.01e-3 }, // range K = 3–5, representative 4; σ = 0.01 mS/m
+  { id: 'saturated-sand', label: 'Saturated sand', epsR: 25, sigma: 0.1e-3 }, // range K = 20–30, representative 25; σ low end 0.1 mS/m
+  { id: 'limestone', label: 'Limestone', epsR: 6, sigma: 0.5e-3 }, // range K = 4–8, representative 6; σ low end 0.5 mS/m
+  { id: 'clay', label: 'Clay', epsR: 5, sigma: 2e-3 }, // range K = 5–40 and σ = 2–1000 mS/m; low end, illustrative
+  { id: 'granite', label: 'Granite', epsR: 5, sigma: 0.01e-3 }, // range K = 4–6, representative 5; σ low end 0.01 mS/m
+  { id: 'ice', label: 'Ice', epsR: 3.2, sigma: 0.01e-3 }, // range K = 3–4, representative 3.2; σ = 0.01 mS/m
+];
+
+// dx values from the media brief §3.4 (20 cells per in-medium wavelength at
+// the named GPR frequency). The running tone is c / (cells per vacuum
+// wavelength × dx), which at the default 24 cells is the frequency in the label.
+// dt scales with dx, so the Courant number S = c dt/dx stays 0.99/sqrt(2).
+export const CELL_SIZES = [
+  { id: '1', label: '1 m (12.5 MHz at 24 cells)', dx: 1 },
+  { id: '0.0375', label: '3.75 cm (333 MHz at 24 cells)', dx: 0.0375 },
+  { id: '0.0075', label: '0.75 cm (1.67 GHz at 24 cells)', dx: 0.0075 },
+  { id: '0.003', label: '0.30 cm (4.16 GHz at 24 cells)', dx: 0.003 },
+  { id: '0.0017', label: '0.17 cm (7.35 GHz at 24 cells)', dx: 0.0017 },
+];
+
+export function cellSizeById(id) {
+  return CELL_SIZES.find((item) => item.id === id) || null;
+}
 
 export function createScene(params = {}) {
   return {
@@ -12,11 +56,75 @@ export function createScene(params = {}) {
     dy: 1,
     pml: params.pml ?? 16,
     epsR: params.eps ?? 4,
+    sigma: 0,
+    materialLabel: '',
     cellsPerLambda: params.cellsPerLambda ?? 24,
     materials: [],
     source: null,
     probes: [],
   };
+}
+
+export function formatCellSize(dx) {
+  if (!(dx > 0) || !Number.isFinite(dx)) return '—';
+  if (dx >= 1) {
+    const text = dx >= 10 ? String(Math.round(dx)) : String(Math.round(dx * 100) / 100);
+    return `${text} m`;
+  }
+  return `${(dx * 100).toFixed(2)} cm`;
+}
+
+function skinDepthCells(epsR, sigma, omega, dx) {
+  if (!(sigma > 0) || !(omega > 0) || !(dx > 0) || !(epsR > 0)) return Infinity;
+  const re = MU0 * EPS0 * epsR;
+  const im = MU0 * (-sigma / omega);
+  const mag = Math.hypot(re, im);
+  const imag = Math.sign(im) * Math.sqrt(Math.max(0, (mag - re) / 2));
+  const alpha = -omega * imag;
+  if (!(alpha > 0)) return Infinity;
+  return 1 / (alpha * dx);
+}
+
+// Plain-language warning. Empty when the densest drawn insulator has at
+// least 10 cells per wavelength and every lossy block's skin depth is at
+// least 2 cells. N is cellsPerLambda / sqrt(εr): the wavelength control
+// counts cells in vacuum.
+export function mediaAdvisory(scene) {
+  const materials = (scene.materials || []).filter((item) => item && !item.pec && item.epsR > 0);
+  if (materials.length === 0) return '';
+  const dx = scene.dx > 0 ? scene.dx : 1;
+  const perVac = Number.isFinite(scene.cellsPerLambda) && scene.cellsPerLambda > 0
+    ? scene.cellsPerLambda
+    : 24;
+  const parts = [];
+  let densest = materials[0];
+  for (const item of materials) {
+    if (item.epsR > densest.epsR) densest = item;
+  }
+  const nIn = perVac / Math.sqrt(densest.epsR);
+  if (nIn < 10) {
+    const name = densest.label || 'the slowest material';
+    let digits = 1;
+    while (digits < 6 && Number(nIn.toFixed(digits)) >= 10) digits += 1;
+    const shown = nIn.toFixed(digits);
+    parts.push(
+      `Coarse grid: ${name} is only ${shown} cells per wavelength. Use 10 or more so the wave keeps its shape.`,
+    );
+  }
+  const omega = (2 * Math.PI * C0) / (perVac * dx);
+  let worst = null;
+  for (const item of materials) {
+    const cells = skinDepthCells(item.epsR, item.sigma, omega, dx);
+    if (cells < 2 && (!worst || cells < worst.cells)) {
+      worst = { cells, label: item.label || 'this material' };
+    }
+  }
+  if (worst) {
+    parts.push(
+      `Skin depth in ${worst.label} is ${worst.cells.toFixed(1)} cells, under 2. The wave fades before the grid can show it. Use a smaller cell, or draw it as metal.`,
+    );
+  }
+  return parts.join(' ');
 }
 
 export function clampCell(i, j, nx, ny) {
@@ -46,16 +154,22 @@ export function rectFromCells(a, b) {
   };
 }
 
-export function materialFromRect(rect, tool, epsR) {
+function clampNumber(value, lo, hi, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(hi, Math.max(lo, n));
+}
+
+export function materialFromRect(rect, tool, epsR, sigma = 0, label = '') {
   if (tool === 'metal') {
-    return { ...rect, epsR: 1, sigma: 0, pec: true };
+    return { ...rect, epsR: 1, sigma: 0, pec: true, label: 'metal' };
   }
-  const eps = Number(epsR);
   return {
     ...rect,
-    epsR: Number.isFinite(eps) ? eps : 4,
-    sigma: 0,
+    epsR: clampNumber(epsR, 1, 80, 4),
+    sigma: clampNumber(sigma, 0, 1e8, 0),
     pec: false,
+    label: label || '',
   };
 }
 

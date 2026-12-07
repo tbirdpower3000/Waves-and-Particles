@@ -34,10 +34,15 @@ import {
   readLabParams,
 } from '../src/ui/params.js';
 import {
+  CELLS_PER_WAVE_MAX,
+  CELLS_PER_WAVE_MIN,
+  GPR_MATERIALS,
   addProbe,
   cellFromOffset,
   createScene,
+  formatCellSize,
   materialFromRect,
+  mediaAdvisory,
   rebuildGrid,
   rectFromCells,
   sourceTiming,
@@ -233,8 +238,51 @@ test('scene rebuilds only through the contract exports', () => {
   assert.match(addProbe(scene, 9, 10).reason, /4 receiver probes maximum/);
   const rect = rectFromCells({ i: 4, j: 1 }, { i: 2, j: 6 });
   assert.deepEqual(rect, { x0: 2, y0: 1, x1: 4, y1: 6 });
-  assert.equal(materialFromRect(rect, 'metal', 4).pec, true);
+  assert.equal(materialFromRect(rect, 'metal', 4, 3).pec, true);
+  assert.equal(materialFromRect(rect, 'metal', 4, 3).sigma, 0);
   assert.equal(materialFromRect(rect, 'dielectric', 4).epsR, 4);
+  assert.equal(materialFromRect(rect, 'dielectric', 4).sigma, 0);
+  assert.equal(materialFromRect(rect, 'dielectric', 80, 0.5, 'fresh water').sigma, 0.5);
+  assert.equal(materialFromRect(rect, 'dielectric', '', -1).epsR, 1);
+  assert.equal(materialFromRect(rect, 'dielectric', '', -1).sigma, 0);
+  assert.equal(materialFromRect(rect, 'dielectric', 100, 1e9).epsR, 80);
+  assert.equal(materialFromRect(rect, 'dielectric', 100, 1e9).sigma, 1e8);
+  const almostTen = mediaAdvisory({
+    dx: 1,
+    cellsPerLambda: 24,
+    materials: [{ epsR: (24 / 9.96) ** 2, sigma: 0, pec: false, label: 'edge' }],
+  });
+  assert.match(almostTen, /9\.96 cells per wavelength/);
+  assert.doesNotMatch(almostTen, /only 10\.0/);
+  const html = read('index.html');
+  assert.match(html, /id="sigma"/);
+  assert.match(html, /id="material-preset"/);
+  assert.match(html, /id="cell-size"/);
+  assert.match(html, />Draw material block</);
+  assert.doesNotMatch(html, /Draw insulator block/);
+  assert.doesNotMatch(html, /1 GHz/);
+  assert.doesNotMatch(html, /about 2\.3 ns each/);
+  assert.equal(formatCellSize(1), '1 m');
+  assert.equal(formatCellSize(0.0075), '0.75 cm');
+  const coarse = mediaAdvisory({
+    dx: 1,
+    cellsPerLambda: 24,
+    materials: [{ epsR: 25, sigma: 0, pec: false, label: 'saturated sand' }],
+  });
+  assert.match(coarse, /4\.8 cells per wavelength/);
+  assert.match(coarse, /10 or more/);
+  assert.equal(mediaAdvisory({
+    dx: 1,
+    cellsPerLambda: 24,
+    materials: [{ epsR: 4, sigma: 0, pec: false, label: 'dry sand' }],
+  }), '');
+  const skin = mediaAdvisory({
+    dx: 1,
+    cellsPerLambda: 24,
+    materials: [{ epsR: 1, sigma: 5.96e7, pec: false, label: 'copper' }],
+  });
+  assert.match(skin, /Skin depth/);
+  assert.match(skin, /under 2/);
   assert.deepEqual(cellFromOffset(0, 0, 100, 50, 10, 5), { i: 0, j: 0 });
   assert.deepEqual(cellFromOffset(99.9, 49.9, 100, 50, 10, 5), { i: 9, j: 4 });
   assert.equal(cellFromOffset(-1, 0, 100, 50, 10, 5), null);
@@ -544,7 +592,7 @@ test('plain labels, tooltips, and the flagged readout fixes', () => {
   for (const label of buttons) assert.ok(words(label).length <= 4, label);
 
   const field = read('src/ui/field-panel.js');
-  assert.match(field, /cells per wavelength must be 8–64/);
+  assert.match(field, /cells per wavelength must be \$\{CELLS_PER_WAVE_MIN\}–\$\{CELLS_PER_WAVE_MAX\}/);
   assert.match(field, /recording pulse response/);
   assert.doesNotMatch(field, /frequency stays between 8 and 64/);
   assert.equal(formatDt(2.335e-9), '2.335 ns');
@@ -802,7 +850,7 @@ function installFieldDom() {
       clientHeight: 180,
     };
   }
-  for (const id of ['panel-field', 'field-canvas', 'field-state', 'field-readout', 'eps-r', 'play', 'pause', 'use-gpu', 'preset', 'freq', 'clear-geometry', 'reset', 'backend-label']) {
+  for (const id of ['panel-field', 'field-canvas', 'field-state', 'field-readout', 'eps-r', 'sigma', 'material-preset', 'cell-size', 'media-warning', 'play', 'pause', 'use-gpu', 'preset', 'freq', 'clear-geometry', 'reset', 'backend-label']) {
     const node = createElement(id === 'field-canvas' ? 'canvas' : 'button');
     node.id = id;
     if (id === 'eps-r' || id === 'freq') node.value = id === 'freq' ? '24' : '4';
@@ -831,6 +879,85 @@ function installFieldDom() {
     },
   };
 }
+
+test('every GPR preset can reach 10 cells per wavelength', () => {
+  for (const preset of GPR_MATERIALS) {
+    const needed = Math.ceil(10 * Math.sqrt(preset.epsR) - 1e-9);
+    assert.ok(needed >= CELLS_PER_WAVE_MIN && needed <= CELLS_PER_WAVE_MAX, `${preset.id} needs ${needed}`);
+    const text = mediaAdvisory({
+      dx: 1,
+      cellsPerLambda: needed,
+      materials: [{ epsR: preset.epsR, sigma: 0, pec: false, label: preset.label }],
+    });
+    assert.doesNotMatch(text, /cells per wavelength/, `${preset.id} still coarse at ${needed}: ${text}`);
+  }
+  const water = GPR_MATERIALS.find((item) => item.epsR === 80);
+  const stuck = mediaAdvisory({
+    dx: 1,
+    cellsPerLambda: 64,
+    materials: [{ epsR: water.epsR, sigma: 0, pec: false, label: water.label }],
+  });
+  assert.match(stuck, /cells per wavelength/);
+  const edge = mediaAdvisory({
+    dx: 1,
+    cellsPerLambda: 9.995000000000001,
+    materials: [{ epsR: 1, sigma: 0, pec: false, label: 'edge' }],
+  });
+  assert.match(edge, /only 9\.995 cells/);
+  assert.doesNotMatch(edge, /only 10/);
+});
+
+test('a drawn block uses the clamped slow-down and loss', async () => {
+  const dom = installFieldDom();
+  try {
+    const dielectric = document.createElement('button');
+    dielectric.dataset.tool = 'dielectric';
+    const metal = document.createElement('button');
+    metal.dataset.tool = 'metal';
+    document.querySelectorAll = (selector) => (selector === '[data-tool]' ? [metal, dielectric] : []);
+    mountField(document, createBus(), { nx: 32, ny: 24, pml: 4 });
+    for (const fn of dielectric.listeners.click ?? []) fn();
+    const canvas = document.getElementById('field-canvas');
+    const down = {
+      button: 0,
+      pointerId: 1,
+      clientX: 20,
+      clientY: 20,
+      preventDefault() {},
+    };
+    await canvas.listeners.pointerdown[0](down);
+    document.getElementById('eps-r').value = '100';
+    document.getElementById('sigma').value = '1000000000';
+    await canvas.listeners.pointerup[0]();
+    const readout = () => document.getElementById('field-readout').children.map((node) => node.textContent).join(' ');
+    assert.match(readout(), /slow-down 80, loss 100000000 S\/m/);
+    assert.doesNotMatch(readout(), /slow-down 100/);
+    await canvas.listeners.pointerdown[0](down);
+    document.getElementById('eps-r').value = '';
+    await canvas.listeners.pointerup[0]();
+    assert.match(readout(), /enter a slow-down factor before drawing/);
+    assert.equal(document.getElementById('eps-r').value, '80');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    dom.restore();
+  }
+});
+
+test('an unknown cell size is rejected', async () => {
+  const dom = installFieldDom();
+  try {
+    mountField(document, createBus(), { nx: 32, ny: 24, pml: 4 });
+    const cell = document.getElementById('cell-size');
+    cell.value = 'nope';
+    for (const fn of cell.listeners.change ?? []) fn();
+    const text = document.getElementById('field-readout').children.map((node) => node.textContent).join(' ');
+    assert.match(text, /choose a listed cell size/);
+    assert.equal(cell.value, '1');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    dom.restore();
+  }
+});
 
 test('a GPU record waits for the backend switch and matches the CPU impulse', async () => {
   const dom = installFieldDom();

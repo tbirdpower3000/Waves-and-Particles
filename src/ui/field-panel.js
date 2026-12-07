@@ -2,11 +2,18 @@ import { drawField } from './draw.js';
 import { panelDetail } from './load-contract.js';
 import { gpuBufferGate } from './params.js';
 import {
+  CELL_SIZES,
+  CELLS_PER_WAVE_MAX,
+  CELLS_PER_WAVE_MIN,
+  GPR_MATERIALS,
+  cellSizeById,
   PROBE_COLORS,
   addProbe,
   cellFromOffset,
   createScene,
+  formatCellSize,
   materialFromRect,
+  mediaAdvisory,
   rebuildGrid,
   rectFromCells,
 } from './scene.js';
@@ -16,6 +23,16 @@ function must(id) {
   const el = document.getElementById(id);
   if (!el) throw new Error(`missing #${id}`);
   return el;
+}
+
+function fillChoices(select, choices) {
+  select.replaceChildren();
+  for (const choice of choices) {
+    const option = document.createElement('option');
+    option.value = choice.value;
+    option.textContent = choice.label;
+    select.append(option);
+  }
 }
 
 export function softwareRendererName(text, { fallback = false } = {}) {
@@ -43,8 +60,20 @@ export function mountField(doc, bus, params = {}) {
   const stateEl = must('field-state');
   const readout = must('field-readout');
   const epsInput = must('eps-r');
+  const sigmaInput = must('sigma');
+  const materialPreset = must('material-preset');
+  const cellSize = must('cell-size');
+  const mediaWarning = must('media-warning');
   const scene = createScene(params);
   epsInput.value = String(scene.epsR);
+  sigmaInput.value = String(scene.sigma);
+  fillChoices(materialPreset, [{ value: 'custom', label: 'Custom values' }, ...GPR_MATERIALS.map((item) => ({
+    value: item.id,
+    label: item.label,
+  }))]);
+  fillChoices(cellSize, CELL_SIZES.map((item) => ({ value: item.id, label: item.label })));
+  materialPreset.value = 'custom';
+  cellSize.value = '1';
 
   let contract = null;
   let grid = null;
@@ -124,9 +153,9 @@ export function mountField(doc, bus, params = {}) {
     const modeName = scene.mode === 'scalar' ? 'Simple wave mode' : 'Electromagnetic mode';
     const parts = [
       ['Last action', message, 'The most recent event, such as running, paused, grid rebuilt or an input error.'],
-      ['Grid size', `${scene.nx}x${scene.ny} cells`, 'Number of cells across × down. Each cell is 1 m, so the default grid is 512 m square.'],
+      ['Grid size', `${scene.nx}x${scene.ny} cells, ${formatCellSize(scene.dx)} each`, 'Number of cells across and down, and the width of one cell. Changing the cell size keeps the stability ratio the same.'],
       ['Current mode', modeName, 'Which wave model is active. See Electromagnetic mode and Simple wave mode.'],
-      ['Time per step', `dt ${formatDt(grid?.dt)}`, "Simulated time per step, set just under the 2D stability limit. It's about 2.3 nanoseconds here."],
+      ['Time per step', `dt ${formatDt(grid?.dt)}`, 'Simulated time per step, set just under the 2D stability limit. It scales with the cell size.'],
       ['Steps so far', String(steps), 'How many time steps have been simulated since the last reset.'],
       ['Simulation speed', `${rate.toFixed(0)} solver step/s`, 'Time steps per second of time spent inside the solver step, excluding drawing.'],
       ['Screen refresh rate', `${fps.toFixed(0)} frames/s`, 'Picture updates per second on your screen.'],
@@ -142,6 +171,8 @@ export function mountField(doc, bus, params = {}) {
       span.title = tip;
       readout.append(span);
     });
+    const advice = mediaAdvisory(scene);
+    mediaWarning.textContent = advice;
   }
 
   function draw() {
@@ -500,9 +531,13 @@ export function mountField(doc, bus, params = {}) {
     } else if (name === 'slab') {
       const x0 = Math.floor(scene.nx * 0.55);
       const x1 = Math.min(scene.nx - scene.pml - 3, Math.floor(scene.nx * 0.72));
-      scene.materials.push(materialFromRect({ x0, y0, x1, y1 }, 'dielectric', 4));
+      scene.materials.push(materialFromRect({ x0, y0, x1, y1 }, 'dielectric', 4, 0, 'glass-like slab'));
       scene.epsR = 4;
+      scene.sigma = 0;
+      scene.materialLabel = '';
       epsInput.value = '4';
+      sigmaInput.value = '0';
+      materialPreset.value = 'custom';
       message = 'eps_r=4 slab';
     } else {
       message = 'free space';
@@ -558,9 +593,31 @@ export function mountField(doc, bus, params = {}) {
     const rect = rectFromCells(drag.a, drag.b);
     const toolName = drag.tool;
     drag = null;
-    scene.epsR = Number(epsInput.value);
-    scene.materials.push(materialFromRect(rect, toolName, scene.epsR));
-    await commitGeometry(toolName === 'metal' ? 'metal wall' : `dielectric eps_r ${scene.epsR}`);
+    if (toolName !== 'metal') {
+      const epsText = String(epsInput.value).trim();
+      if (epsText === '' || !Number.isFinite(Number(epsText))) {
+        epsInput.value = String(scene.epsR);
+        message = 'enter a slow-down factor before drawing';
+        draw();
+        return;
+      }
+    }
+    const drawnMat = materialFromRect(
+      rect,
+      toolName,
+      epsInput.value,
+      toolName === 'metal' ? 0 : sigmaInput.value,
+      toolName === 'metal' ? 'metal' : scene.materialLabel,
+    );
+    scene.epsR = drawnMat.epsR;
+    scene.sigma = drawnMat.sigma;
+    epsInput.value = String(drawnMat.epsR);
+    sigmaInput.value = String(drawnMat.sigma);
+    scene.materials.push(drawnMat);
+    const drawn = toolName === 'metal'
+      ? 'metal wall'
+      : `material block slow-down ${drawnMat.epsR}, loss ${drawnMat.sigma} S/m`;
+    await commitGeometry(drawn);
   });
 
   canvas.addEventListener('pointercancel', () => {
@@ -578,11 +635,52 @@ export function mountField(doc, bus, params = {}) {
     const value = Number(epsInput.value);
     if (!Number.isFinite(value) || value < 1 || value > 80) {
       epsInput.value = String(scene.epsR);
-      message = 'eps_r stays between 1 and 80';
+      message = 'slow-down factor stays between 1 and 80';
       updateReadout();
       return;
     }
     scene.epsR = value;
+    scene.materialLabel = '';
+    materialPreset.value = 'custom';
+  });
+  sigmaInput.addEventListener('change', () => {
+    const value = Number(sigmaInput.value);
+    if (!Number.isFinite(value) || value < 0 || value > 1e8) {
+      sigmaInput.value = String(scene.sigma);
+      message = 'electrical loss stays between 0 and 1e8 S/m';
+      updateReadout();
+      return;
+    }
+    scene.sigma = value;
+    scene.materialLabel = '';
+    materialPreset.value = 'custom';
+  });
+  materialPreset.addEventListener('change', () => {
+    const picked = GPR_MATERIALS.find((item) => item.id === materialPreset.value);
+    if (!picked) {
+      scene.materialLabel = '';
+      return;
+    }
+    scene.epsR = picked.epsR;
+    scene.sigma = picked.sigma;
+    scene.materialLabel = picked.label;
+    epsInput.value = String(picked.epsR);
+    sigmaInput.value = String(picked.sigma);
+    message = `${picked.label}: slow-down ${picked.epsR}, loss ${picked.sigma} S/m. Draw a material block to place it.`;
+    updateReadout();
+  });
+  cellSize.addEventListener('change', () => {
+    const picked = cellSizeById(cellSize.value);
+    if (!picked) {
+      cellSize.value = cellSizeById(String(scene.dx))?.id || '1';
+      message = 'choose a listed cell size';
+      updateReadout();
+      return;
+    }
+    scene.dx = picked.dx;
+    scene.dy = picked.dx;
+    message = `Cell size ${formatCellSize(picked.dx)}. The stability ratio is unchanged.`;
+    rebuild('time');
   });
   must('play').addEventListener('click', () => { play(); });
   must('pause').addEventListener('click', pause);
@@ -605,9 +703,9 @@ export function mountField(doc, bus, params = {}) {
   });
   must('freq').addEventListener('change', () => {
     const n = Number(must('freq').value);
-    if (!Number.isInteger(n) || n < 8 || n > 64) {
+    if (!Number.isInteger(n) || n < CELLS_PER_WAVE_MIN || n > CELLS_PER_WAVE_MAX) {
       must('freq').value = String(scene.cellsPerLambda);
-      message = 'cells per wavelength must be 8–64';
+      message = `cells per wavelength must be ${CELLS_PER_WAVE_MIN}–${CELLS_PER_WAVE_MAX}`;
       updateReadout();
       return;
     }
